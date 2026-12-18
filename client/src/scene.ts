@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ABILITIES, AbilityId, ENEMIES, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
+import { SKILLS, synergyLinks, ABILITIES, AbilityId, ENEMIES, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
 import { ART, HEADLESS_TOWERS, tierKey } from './art';
 import { TERRAIN_PAD, bakeTerrain, biomeOf } from './terrain';
 import { Effects } from './effects';
@@ -416,17 +416,21 @@ export class GameScene extends Phaser.Scene {
       const img = this.add.image(Math.random() * this.worldW, Math.random() * this.worldH, 'p_glow').setTint(0x000000).setAlpha(0.22).setDisplaySize(size * 1.5, size).setDepth(4000);
       this.clouds.push({ img, vx: 9 + i * 3, vy: 3 + i });
     }
+    const climate = biomeOf(m).id;
+    const snow = climate === 'toundra';
+    const sand = climate === 'desert';
+    const ash = climate === 'volcan';
     this.add
       .particles(0, 0, 'p_dot', {
         x: { min: 0, max: m.width * TILE },
         y: { min: 0, max: m.height * TILE },
         lifespan: { min: 3500, max: 6500 },
-        speedX: { min: -10, max: 10 },
-        speedY: { min: -14, max: -3 },
+        speedX: sand ? { min: 65, max: 95 } : { min: -12, max: 18 },
+        speedY: snow ? { min: 25, max: 52 } : ash ? { min: -65, max: -22 } : { min: -14, max: -3 },
         scale: { min: 0.08, max: 0.22 },
         alpha: { values: [0, 0.85, 0.5, 0.85, 0] },
         tint: mote,
-        frequency: 160,
+        frequency: snow ? 65 : 115,
         blendMode: 'ADD',
       })
       .setDepth(4100);
@@ -458,7 +462,16 @@ export class GameScene extends Phaser.Scene {
     const ring = (x: number, y: number, r: number, color: number, life: number) =>
       this.fx.push({ kind: 'ring', x1: x, y1: y, x2: 0, y2: 0, r, color, life, max: life });
     for (const e of events) {
-      if (e.t === 'shot') {
+      if (e.t === 'skill') {
+        const color = e.id === 'emp' ? 0x80eaff : e.id === 'drone' ? 0x59ffc4 : 0xffd35a;
+        ring(e.x, e.y, SKILLS[e.id].radius || 1, color, 0.42);
+        this.effects?.sparkle(px(e.x), px(e.y), color);
+      } else if (e.t === 'combo') {
+        const color = e.label === 'Réaction' ? 0xff9140 : 0x72faff;
+        ring(e.x, e.y, e.radius, color, 0.35);
+        this.effects?.number(px(e.x), px(e.y) - TILE * 0.6, e.label, '#baffff');
+        if (e.radius > 1) this.effects?.explosion(px(e.x), px(e.y), e.radius * TILE, color);
+      } else if (e.t === 'shot') {
         // Le projectile est purement visuel : il part de la tête de la tourelle vers la cible.
         // La foudre et le rayon sont des traits continus un peu plus longs ; les autres tirs sont des projectiles rapides.
         const life = e.kind === 'foudre' ? 0.2 : e.kind === 'laser' ? 0.13 : 0.14;
@@ -555,9 +568,40 @@ export class GameScene extends Phaser.Scene {
    * Identité visuelle d'une tour : un socle lumineux à la couleur de son type,
    * et un anneau par niveau d'amélioration, à la couleur de la voie choisie (le dernier niveau tourne et brille).
    */
+  private drawDome(s: GameState, t: number) {
+    const g = this.under!;
+    const x = px(this.map.base.x), y = px(this.map.base.y);
+    const hp = s.baseHp / s.stats.baseHpStart;
+    const color = hp <= 0.3 ? 0xff4b64 : hp <= 0.6 ? 0xffb74c : 0x77edff;
+    const r = TILE * 1.04;
+    g.fillStyle(color, 0.08 + Math.sin(t * 3) * 0.035).fillCircle(x, y, r);
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6 + t * 0.16;
+      g.lineStyle(4, color, i < Math.ceil(hp * 12) ? 0.95 : 0.15)
+        .beginPath().arc(x, y, r, a, a + 0.44).strokePath();
+    }
+    for (let i = 0; i < Math.floor((1 - hp) * 7); i++) {
+      const a = i * 2.4 + 0.45;
+      const point = (k: number, d: number) => [x + r * k * Math.cos(a + d), y + r * k * Math.sin(a + d)] as const;
+      for (const width of [4, 1.6]) {
+        g.lineStyle(width, width === 4 ? INK : color).beginPath().moveTo(...point(0.94, 0))
+          .lineTo(...point(0.67, 0.17)).lineTo(...point(0.58, -0.02)).lineTo(...point(0.33, 0.21)).strokePath();
+      }
+    }
+    if (s.modules.includes('shield') && !s.shieldSpent) g.lineStyle(2, 0xffe267).strokeCircle(x, y, r + 6);
+    for (const portal of this.map.spawns) {
+      for (let i = 0; i < 3; i++) {
+        const a = t * 1.8 + i * Math.PI * 2 / 3;
+        g.lineStyle(3, 0xdab2ff, 0.82).beginPath().arc(px(portal.x), px(portal.y), TILE * 0.7, a, a + 1.3).strokePath();
+      }
+    }
+  }
+
   private drawTowerSocle(tw: GameState['towers'][number], x: number, y: number, t: number, dead: boolean) {
     const u = this.under!;
     const col = dead ? 0x55596a : TOWER_COLOR[tw.type];
+    u.fillStyle(0x030916, 0.45).fillEllipse(x + 4, y + 8, TILE * 1.15, TILE);
+    u.lineStyle(5, 0x13182a, 0.88).strokeCircle(x, y + 3, TILE * 0.49);
     u.fillStyle(col, 0.1).fillCircle(x, y, TILE * 0.95);
     u.fillStyle(col, 0.16).fillCircle(x, y, TILE * 0.75);
     u.fillStyle(col, 0.24).fillCircle(x, y, TILE * 0.6);
@@ -683,6 +727,7 @@ export class GameScene extends Phaser.Scene {
     g.clear();
     this.under?.clear();
     f.clear();
+    this.drawDome(s, t);
     if (this.camTarget) {
       this.cx += (this.camTarget.x - this.cx) * Math.min(1, dt * 9);
       this.cy += (this.camTarget.y - this.cy) * Math.min(1, dt * 9);
@@ -720,7 +765,12 @@ export class GameScene extends Phaser.Scene {
     }
     const sel = s.towers.find((q) => q.id === this.selectedTower);
     if (sel) {
-      const st = effectiveTowerStats(sel, s.towers, this.map);
+      const st = effectiveTowerStats(sel, s.towers, this.map, s.modules);
+      for (const { other } of synergyLinks(sel, s.towers)) {
+        const k = (t * 0.8) % 1;
+        g.lineStyle(3, 0x65ffdc, 0.85).lineBetween(px(other.x), px(other.y), px(sel.x), px(sel.y));
+        g.fillStyle(0xffffff).fillCircle(px(other.x + k * (sel.x - other.x)), px(other.y + k * (sel.y - other.y)), 4);
+      }
       if (st.range > 0) this.drawZone(g, px(sel.x), px(sel.y), st, sel.facing, 0xffffff);
       // Relais : zone d'effet de l'aura, et les tours qu'elle touche.
       const aura = baseTowerStats(sel).auraRadius;
@@ -767,7 +817,8 @@ export class GameScene extends Phaser.Scene {
         // La tête pivote vers la dernière cible, avec un petit recul à chaque tir.
         view.angle = Phaser.Math.Angle.RotateTo(view.angle, view.aim, dt * 14);
         view.kick = Math.max(0, view.kick - dt * 7);
-        const back = view.kick * 5;
+        const back = view.kick ** 2 * (tw.type === 'baliste' ? 12 : tw.type === 'laser' ? 2 : 8);
+        if (view.kick > 0) g.fillStyle(TOWER_COLOR[tw.type], view.kick * 0.36).fillCircle(x, y - 6, TILE * 0.39);
         view.head
           .setPosition(x - Math.cos(view.angle) * back, y - TILE * HEAD_LIFT * tier - Math.sin(view.angle) * back)
           .setDisplaySize(1.12 * TILE * tier, 1.12 * TILE * tier)
@@ -845,12 +896,26 @@ export class GameScene extends Phaser.Scene {
       img.setRotation(heading + (walker && !halted ? wob * (boss ? 0.05 : 0.12) : 0));
       // Aura : rouge pulsée pour les boss ; halo d'élite dont l'intensité suit la menace.
       const under = this.under!;
+      if ((e.lockedUntil ?? 0) > s.time) g.lineStyle(3, 0x7cfbff).strokeCircle(x, y, size * 0.56);
+      if ((e.markedUntil ?? 0) > s.time) g.lineStyle(2, 0xff7878).strokeRect(x - size * 0.38, y - size * 0.38, size * 0.76, size * 0.76);
+      if (walker && !halted) {
+        for (const k of [-1, 1]) {
+          const foot = wob * size * 0.19 * k;
+          const side = size * 0.38 * k;
+          under.fillStyle(INK, 0.85).fillCircle(x + foot * Math.cos(heading) - side * Math.sin(heading),
+            y + foot * Math.sin(heading) + side * Math.cos(heading), size * 0.105);
+        }
+      }
       if (boss) under.fillStyle(0xff3b3b, 0.16 + 0.08 * Math.sin(t * 4)).fillCircle(x, y, size * 0.75);
       else if ((s.threat ?? 1) >= 1.3) under.fillStyle(0xff4d6d, Math.min(0.22, ((s.threat ?? 1) - 1.2) * 0.25)).fillCircle(x, y, size * 0.55);
       // Effets d'état : givre sur les ralentis, braises sur les brûlés.
       if (this.effects && Math.random() < dt * 3) {
         if (e.slowFor > 0) this.effects.frost(x, y);
         else if (e.dotFor > 0) this.effects.impact(x, y, 0xff8a3d, 0.4);
+      }
+      if (boss && !this.spawnedAt.has(e.id)) {
+        this.effects?.shake(0.007, 320);
+        this.effects?.explosion(x, y, size, 0xff4167);
       }
       // Apparition : l'ennemi « pousse » en un quart de seconde.
       if (!this.spawnedAt.has(e.id)) this.spawnedAt.set(e.id, t);
@@ -942,6 +1007,20 @@ export class GameScene extends Phaser.Scene {
         this.effects?.step(x - Math.cos(this.heroFacing) * TILE * 0.3, y - Math.sin(this.heroFacing) * TILE * 0.3);
       }
       const size = TILE * 1.05;
+      if (s.skills.drone > SKILLS.drone.cooldown - SKILLS.drone.duration) {
+        const dx = x + Math.cos(t * 3) * TILE * 0.78, dy = y + Math.sin(t * 3) * TILE * 0.78;
+        const target = s.towers.find(tower => tower.id === s.droneTarget);
+        g.lineStyle(1.5, 0x5fffc9, 0.5).strokeCircle(x, y, TILE * SKILLS.drone.radius);
+        if (target) g.lineStyle(3, 0x5fffc9, 0.85).lineBetween(dx, dy, px(target.x), px(target.y));
+        g.fillStyle(INK).fillCircle(dx, dy, 10).lineStyle(2, 0x63ffe6).strokeCircle(dx, dy, 9);
+        g.lineStyle(3, 0x63ffe6).lineBetween(dx - 5, dy, dx + 5, dy).lineBetween(dx, dy - 5, dx, dy + 5);
+      }
+      if (moving && s.skills.dash > SKILLS.dash.cooldown - SKILLS.dash.duration) {
+        for (const k of [-1, 1]) {
+          const dx = x - k * 10 * Math.sin(this.heroFacing), dy = y + k * 10 * Math.cos(this.heroFacing);
+          g.lineStyle(3, 0xffda68, 0.85).lineBetween(dx, dy, dx - 46 * Math.cos(this.heroFacing), dy - 46 * Math.sin(this.heroFacing));
+        }
+      }
       // Halo au sol : bleu quand l'IA pilote, vert quand c'est un joueur.
       g.lineStyle(3, s.heroController === 'ai' ? 0x5ad7ff : 0x5fe07a, 0.55 + Math.sin(t * 4) * 0.25).strokeCircle(x, y, size * 0.6);
       this.hero

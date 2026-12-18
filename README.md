@@ -27,6 +27,23 @@ Tower defense coopératif à 2 joueurs, jouable dans le navigateur (ordinateur e
 - **Menu de partie** : rejouer (nouvelle carte ou même carte), quitter vers l'accueil, plein écran (touche F).
 - **Code de partie** à 5 caractères : on rejoint avant le lancement, ou en cours de partie pour remplacer l'IA.
 
+## Modules, synergies et compétences
+
+Après chaque cinquième vague, hors fin de mission, le stratège choisit une carte parmi trois. Le premier choix est appliqué si le compte à rebours expire. Les sept modules durent jusqu’à la fin de la partie. Une fois la réserve presque épuisée, les anciennes récompenses complètent le tirage. Le menu indique les modules actifs et les compétences.
+
+| Action de Boulon | Effet | Recharge |
+| --- | --- | --- |
+| Dash | Triple la vitesse sur le trajet en cours pendant 0,6 s | 5 s |
+| IEM | Immobilise les ennemis dans un rayon de 3 cases pendant 2 s. Ils peuvent toujours tirer. | 25 s |
+| Drone | Répare la tour non détruite ayant perdu le plus de PV dans un rayon de 3 cases, à 12 PV/s pendant 10 s | 45 s |
+
+Le pilote humain de Boulon déclenche les compétences. Quand l’IA pilote, le stratège les contrôle. La recharge est conservée lors d’un changement de pilote.
+
+Les liens verts sur une tour sélectionnée indiquent les bonus des voisines actives à 1,5 case ou moins. Un relais voisin offre un rebond Tesla supplémentaire. Les effets suivants dépendent de la cible et fonctionnent même si les tours sont éloignées.
+
+- Le givre permet au plasma de projeter des éclats (35 % des dégâts à 1,2 case), à la Tesla de gagner un rebond ou aux rails de prolonger leur tir de 1,5 case. Le plasma consomme le givre pour les combos sans annuler le ralentissement.
+- Le rayon marque sa cible pendant deux secondes. Le prochain tir de plasma ignore alors le blindage et le bouclier et consomme la marque.
+
 ## Lancer en local
 
 Il faut Node.js 20 ou plus.
@@ -88,7 +105,7 @@ Valeurs de départ, à ajuster en jouant :
 - Budget de la vague n : `28 × 1,11^(n-1)`, plafonné à 60 ennemis (le surplus devient des PV).
 - PV des ennemis : `×1,07` par vague jusqu'à la vague 40, puis `×1,035`.
 - Attaque des ennemis : `×1,03` par vague, plafonnée à ×6. Primes : `×1,04`, plafonnées à ×5.
-- Boss toutes les 10 vagues, PV `×1,9` à chaque apparition, puis choix d'une récompense parmi trois.
+- Boss toutes les 10 vagues, PV `×1,9` à chaque apparition, avec une barre de vie dédiée.
 - Réparer 100 % d'une tour coûte 80 % de ce qui a été investi dedans, et retire 6 % de ses PV max.
 - Pendant une vague, la réparation plafonne à 70 % des PV ; entre deux vagues, elle est complète.
 - 40 % de la prime va directement au stock, 60 % tombe au sol et doit être ramassée par le héros.

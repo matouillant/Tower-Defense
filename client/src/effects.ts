@@ -48,7 +48,7 @@ export class Effects {
     // Débris : petits éclats métalliques qui tournoient.
     this.debris = add('p_chip', { lifespan: { min: 380, max: 700 }, speed: { min: 60, max: 210 }, scale: { start: 0.9, end: 0.3 }, alpha: { start: 1, end: 0 }, rotate: { start: 0, end: 540 }, gravityY: 260 }, 6100);
     // Fumée : grosses bouffées sombres qui montent et s'étalent.
-    this.smoke = add('p_dot', { lifespan: { min: 500, max: 900 }, speed: { min: 10, max: 50 }, scale: { start: 0.9, end: 2.4 }, alpha: { start: 0.45, end: 0 }, gravityY: -30, tint: 0x2a2344 }, 6000);
+    this.smoke = add('p_dot', { lifespan: { min: 820, max: 1550 }, speed: { min: 10, max: 45 }, scale: { start: 0.9, end: 2.4 }, alpha: { start: 0.45, end: 0 }, gravityY: -30, tint: 0x2a2344 }, 6000);
     // Givre : flocons qui tournent lentement.
     this.flakes = add('p_flake', { lifespan: { min: 400, max: 800 }, speed: { min: 20, max: 90 }, scale: { start: 0.6, end: 0.1 }, alpha: { start: 1, end: 0 }, rotate: { start: 0, end: 180 }, tint: 0xbff3ff, blendMode: 'ADD' }, 6200);
     // Scintillements (soins, ressources, améliorations).
@@ -84,6 +84,7 @@ export class Effects {
   death(x: number, y: number, color: number, boss: boolean) {
     this.burst(this.debris, boss ? 26 : 9, x, y, color);
     this.burst(this.sparks, boss ? 22 : 6, x, y, 0xffffff);
+    if (!boss && this.quality === 'high') this.burst(this.smoke, 2, x, y);
     if (boss) {
       this.burst(this.embers, 30, x, y, 0xffd84a);
       this.burst(this.smoke, 10, x, y);

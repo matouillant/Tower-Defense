@@ -16,7 +16,7 @@ export const GAME_CONFIG = {
   pickupRadius: 0.8,
   /** Réparer 100 % d'une tour coûte cette part de tout ce qui a été investi dedans. */
   repairCostRatio: 0.8,
-  /** Usure : réparer 100 % des PV retire cette part des PV max, définitivement. */
+  /** Usure : réparer 100 % des PV retire cette part des PV max, pour cette partie. */
   wearPerFullRepair: 0.06,
   minMaxHpFactor: 0.5,
   /** Pendant une vague, la réparation rapide ne remonte pas au-delà de ce seuil. */
@@ -137,8 +137,25 @@ export const ABILITIES: Record<AbilityId, { name: string; desc: string; cooldown
 /** PV perdus par seconde par une tour en surcharge, en part de ses PV max. */
 export const OVERCHARGE_SELF_DAMAGE = 0.04;
 
-export type RewardId = 'butin' | 'remise-a-neuf' | 'renfort' | 'tactique';
+export const SKILLS = {
+  dash: { name: 'Dash', cooldown: 5, duration: 0.6, radius: 0, desc: 'Vitesse ×3 pendant 0,6 s sur le trajet en cours.' },
+  emp: { name: 'IEM', cooldown: 25, duration: 2, radius: 3, desc: 'Immobilise les ennemis à 3 cases pendant 2 s.' },
+  drone: { name: 'Drone', cooldown: 45, duration: 10, radius: 3, desc: 'Répare la tour la plus endommagée à 3 cases pendant 10 s (12 PV/s).' },
+};
+export type SkillId = keyof typeof SKILLS;
+export const MODULES = {
+  arc: { name: 'Supraconducteur', desc: 'Deux rebonds supplémentaires par tir Tesla.' },
+  zero: { name: 'Zéro absolu', desc: 'Les ennemis givrés subissent 30 % de dégâts supplémentaires.' },
+  nano: { name: 'Nanorobots', desc: 'Chaque tour opérationnelle récupère 1 PV par seconde.' },
+  scrap: { name: 'Ferrailleur', desc: 'Les primes des ennemis augmentent de 20 %.' },
+  turbo: { name: 'Overclocking', desc: 'Boulon se déplace 35 % plus vite.' },
+  boom: { name: 'Réaction en chaîne', desc: '15 % des éliminations explosent sur 1,5 case (25 + 4 dégâts par vague), sans cascade.' },
+  shield: { name: 'Dernier rempart', desc: 'Une fois, un impact fatal laisse le Dôme à 1 PV.' },
+};
+export type ModuleId = keyof typeof MODULES;
+export type RewardId = ModuleId | 'butin' | 'remise-a-neuf' | 'renfort' | 'tactique';
 export const REWARDS: Record<RewardId, { name: string; desc: string }> = {
+  ...MODULES,
   butin: { name: 'Butin', desc: 'Un gros apport de ressources.' },
   'remise-a-neuf': { name: 'Remise à neuf', desc: 'Toutes les tours réparées gratuitement, sans usure.' },
   renfort: { name: 'Renfort', desc: 'Efface l’usure de toutes les tours.' },

@@ -271,12 +271,14 @@ export interface Synergy {
   tower: TowerTypeId;
   /** Le type de voisine qui le déclenche. */
   neighbour: TowerTypeId;
+  chainBonus?: number;
   damageMult?: number;
   cooldownMult?: number;
   rangeBonus?: number;
   desc: string;
 }
 export const SYNERGIES: Synergy[] = [
+  { tower: 'foudre', neighbour: 'relais', chainBonus: 1, desc: 'Tesla près d’un relais : un rebond supplémentaire.' },
   { tower: 'canon', neighbour: 'givre', damageMult: 1.2, desc: 'Plasma près d’un Cryo : +20 % de dégâts.' },
   { tower: 'canon', neighbour: 'canon', cooldownMult: 0.92, desc: 'Deux Plasmas voisins : cadence +8 %.' },
   { tower: 'baliste', neighbour: 'canon', rangeBonus: 0.5, desc: 'Rails près d’un Plasma : +0,5 de portée.' },

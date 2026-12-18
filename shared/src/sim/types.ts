@@ -1,5 +1,5 @@
 import type { Difficulty, EnemyTypeId } from '../config/enemies';
-import type { AbilityId, RewardId } from '../config/game';
+import type { AbilityId, RewardId, SkillId, ModuleId } from '../config/game';
 import type { TowerTypeId } from '../config/towers';
 import type { TrapTypeId } from '../config/traps';
 import type { MissionId, Perks } from '../config/meta';
@@ -55,6 +55,9 @@ export interface EnemyState {
   shield: number;
   attack: number;
   bounty: number;
+  frozenUntil?: number;
+  markedUntil?: number;
+  lockedUntil?: number;
   slowFor: number;
   slowFactor: number;
   dotFor: number;
@@ -166,6 +169,10 @@ export interface GameState {
   heroController: 'ai' | 'human';
   abilities: Record<AbilityId, number>;
   cooldownMult: number;
+  modules: ModuleId[];
+  shieldSpent: boolean;
+  skills: Record<SkillId, number>;
+  droneTarget: number | null;
   rewardChoices: RewardId[] | null;
   /** Ennemis restant à faire apparaître dans la vague. */
   toSpawn: number;
@@ -208,6 +215,8 @@ export interface GameStats {
 
 /** Événements ponctuels, pour les effets visuels et les messages côté client. */
 export type GameEvent =
+  | { t: 'skill'; id: SkillId; x: number; y: number }
+  | { t: 'combo'; x: number; y: number; label: string; radius: number }
   /** `chain` : positions successives des rebonds de la foudre, à plat [x1, y1, x2, y2, …]. */
   | { t: 'shot'; kind: TowerTypeId; fx: number; fy: number; tx: number; ty: number; splash: number; chain?: number[]; hero?: boolean }
   | { t: 'income'; amount: number; wave: number }
@@ -239,10 +248,11 @@ export type StrategistCommand =
   | { c: 'ready' };
 
 export type HeroCommand =
+  | { c: 'skill'; id: SkillId }
   | { c: 'task'; task: HeroTask }
   | { c: 'heroUpgrade'; nodeId: string };
 
 export type Command = StrategistCommand | HeroCommand;
 
-export const HERO_COMMANDS: ReadonlySet<string> = new Set(['task', 'heroUpgrade']);
+export const HERO_COMMANDS: ReadonlySet<string> = new Set(['task', 'heroUpgrade', 'skill']);
 export const roleOfCommand = (cmd: Command): Role => (HERO_COMMANDS.has(cmd.c) ? 'hero' : 'strategist');

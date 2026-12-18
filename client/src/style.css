@@ -477,3 +477,64 @@ button:focus-visible { outline: 3px solid white; outline-offset: 3px; }
   .cover .pitch { margin-top: 10px; font-size: 13px; line-height: 1.35; }
   #lobby .card { padding: 13px; }
 }
+
+/* Arsenal et choix de fin de vague */
+.skills { display: flex; gap: 5px; flex: none; }
+#bar .skills button {
+  background: linear-gradient(140deg,#174657,#102337);
+  color: #b6ffff;
+  border: 1px solid #5ae6db;
+  padding: 6px 10px;
+  min-width: 62px;
+}
+.skills .cd:not(:empty) { color: white; margin-left: 4px; }
+#bar .skills button:disabled { opacity: .8; border-color: #8398b3; }
+.link-note, .guide summary { color: #6affdc; font-size: 13px; }
+.guide summary { cursor: pointer; padding: 8px; }
+.guide p { margin: 6px; font-size: 13px; }
+#overlay .boss-meter {
+  width: min(440px, 85%);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 6px 14px;
+  gap: 4px;
+  background: #210f26eb;
+  border: 1px solid #fd7288;
+  border-radius: 12px;
+  color: #fff;
+  pointer-events: none;
+  font-size: 13px;
+}
+.boss-meter progress { grid-column: 1/-1; width: 100%; height: 9px; accent-color: #ff486c; }
+#modal .box.draft { max-width: 740px; max-height: 92dvh; overflow-y: auto; }
+.draft h2 { margin: 8px 0; }
+.draft .cd { color: #ffd84a; }
+.draft-options { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
+.draft-options button {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 18px 12px;
+  background: radial-gradient(ellipse at top,#234970,#111f39);
+  color: #fff;
+  border: 1px solid #5293bd;
+  text-transform: none;
+}
+.draft-options button:is(:hover,:focus-visible) { border-color: #ffda65; background: #254873; }
+.draft-options span { font-size: 11px; text-transform: uppercase; color: #6ae7ff; }
+.draft-options small { color: #e2ecff; }
+@media (max-width: 640px) {
+  .draft-options { grid-template-columns: 1fr; }
+  .draft-options button { gap: 3px; padding: 10px; }
+  #bar .skills button { min-width: 48px; padding: 4px; font-size: 11px; }
+  .skills .cd:not(:empty) { display: block; margin: 0; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  #bar { flex-wrap: wrap; justify-content: center; padding-top: 5px; }
+  #bar .skills { flex-basis: 100%; }
+  #bar .skills button { flex: 1; min-height: 34px; font-size: 13px; }
+  #bar .skills .cd:not(:empty) { display: inline; margin-left: 5px; }
+  #bar > button, #bar .mini-launch { font-size: 11px; padding: 7px 5px; letter-spacing: 0; }
+  #game:has(.skills) :is(#panel,#ai-panel), body:has(.skills) #toasts { bottom: calc(108px + env(safe-area-inset-bottom)); }
+}

@@ -179,3 +179,22 @@ describe('salons', () => {
     expect(room.lobby().slots[0].status).toBe('open');
   });
 });
+
+
+it('transfère les compétences au pilote humain et conserve la recharge', () => {
+  const room = new RoomManager().create() as Room;
+  const a = fakeSocket(), b = fakeSocket();
+  const strategist = room.join(a, 'Alice') as any;
+  room.handle(strategist, { m: 'start' });
+  const action = { m: 'cmd', cmd: { c: 'skill', id: 'drone' } } as const;
+  room.handle(strategist, action);
+  expect(room.game!.state.skills.drone).toBe(45);
+  const hero = room.join(b, 'Bob') as any;
+  room.handle(hero, action);
+  expect(b.last('error').text).toContain('recharge');
+  room.game!.state.skills.drone = 0;
+  room.handle(strategist, action);
+  expect(room.game!.state.skills.drone).toBe(0);
+  room.handle(hero, action);
+  expect(room.game!.state.skills.drone).toBe(45);
+});

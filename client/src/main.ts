@@ -25,6 +25,7 @@ import {
   RANGE_UPGRADE,
   rangeUpgradeCost,
   LobbyState,
+  SKILLS, SkillId, MODULES, synergyLinks, SYNERGIES,
   REWARDS,
   SPEEDS,
   Role,
@@ -486,6 +487,7 @@ function soundOf(e: GameEvent) {
       else if (e.splash >= 1.2) audio.play('explosion', 0.6);
       else if (e.kind !== 'relais' && e.kind !== 'depot') audio.play(e.kind, 0.8);
       break;
+    case 'skill': audio.play(e.id === 'emp' ? 'thunder' : e.id === 'drone' ? 'heal' : 'laser'); break;
     case 'death': audio.play(e.boss ? 'bossDeath' : 'death', 0.7); break;
     case 'blast': audio.play('explosion'); break;
     case 'hit': audio.play(e.target === 'hero' ? 'heroHit' : 'explosion', e.target === 'hero' ? 0.8 : 0.35); break;
@@ -636,6 +638,12 @@ function renderGame() {
       ? `<button class="launch" data-act="ready">▶ Lancer la ${label.toLowerCase()} <small class="cd">${Math.ceil(s.phaseTimer)} s</small></button>`
       : `<span class="tag">${label} dans ${Math.ceil(s.phaseTimer)} s</span>`;
   }
+  const boss = s.enemies.find(e => e.hp > 0 && ENEMIES[e.type].boss);
+  if (boss) {
+    over = `<div class="boss-meter" data-boss="${boss.id}">
+      <strong>☠ ${ENEMIES[boss.type].name}</strong><span>${Math.ceil(boss.hp)} / ${boss.maxHp}${boss.shield > 0 ? ' · ◈ ' + Math.ceil(boss.shield) : ''}</span>
+      <progress value="${boss.hp}" max="${boss.maxHp}"></progress></div>`;
+  }
   if (!online) over += `<span class="tag bad">hors ligne</span>`;
   // Pause : un voile sur la carte, avec le bouton pour reprendre.
   const pauseEl = $('pause');
@@ -665,6 +673,14 @@ function renderBar(s: GameState) {
     }
   } else if (role === 'hero') {
     html += `<button data-act="deliver">Rentrer à la base</button><button data-act="stop">Stop</button><button data-act="heroTree">Améliorations</button>`;
+  }
+  if (role === 'hero' || (role === 'strategist' && s.heroController === 'ai')) {
+    const buttons = (Object.keys(SKILLS) as SkillId[]).map(id => {
+      const skill = SKILLS[id];
+      const cd = Math.ceil(s.skills[id]);
+      return `<button data-act="skill" data-id="${id}" title="${skill.desc} Recharge ${skill.cooldown} s" ${cd || s.hero.respawnIn > 0 ? 'disabled' : ''}>${skill.name}<small class="cd">${cd ? cd + 's' : ''}</small></button>`;
+    }).join('');
+    html = `<div class="skills">${buttons}</div>` + html;
   }
   if (scene?.canPan() || scene?.zoomedOut()) html += `<button data-act="overview">${SMALL_SCREEN.matches ? (scene.canPan() ? '⤢' : '⤡') : scene.canPan() ? 'Vue d’ensemble' : 'Zoomer'}</button>`;
   html += `<button data-act="menu" class="${panel?.kind === 'menu' ? 'on' : ''}">Menu</button>`;
@@ -762,9 +778,18 @@ function upgradeSection(s: GameState, t: TowerState, def: (typeof TOWERS)[TowerT
   return html;
 }
 
+const combos: Partial<Record<TowerTypeId, string>> = {
+  canon: 'Sur cible givrée, éclats de zone à 35 %. Une marque laser permet de traverser blindage et bouclier.',
+  givre: 'Le givre déclenche les éclats du plasma, un rebond Tesla ou une portée prolongée des rails.',
+  laser: 'Marque la cible pendant 2 s pour le prochain tir de plasma.',
+  foudre: 'Sur cible givrée, un rebond supplémentaire.',
+  baliste: 'Sur cible givrée, le trait se prolonge de 1,5 case.',
+};
+
 function towerPanel(s: GameState, t: TowerState): string {
   const def = TOWERS[t.type];
-  const st = effectiveTowerStats(t, s.towers, map!);
+  const st = effectiveTowerStats(t, s.towers, map!, s.modules);
+  const links = [...new Set(synergyLinks(t, s.towers).map(l => l.syn.desc))];
   const max = towerMaxHp(t);
   const names = t.path.map((id) => def.nodes.find((n) => n.id === id)?.name ?? id);
   const ammoMax = baseTowerStats(t).ammo;
@@ -773,6 +798,8 @@ function towerPanel(s: GameState, t: TowerState): string {
   if (st.damage > 0) tiles.push(statTile(fmt(st.damage), 'dégâts'), statTile(st.range.toFixed(1), `portée ${SHAPE_NAME[st.shape]}`), statTile((1 / st.cooldown).toFixed(1), 'tirs / s'));
   if (ammoMax > 0) tiles.push(statTile(`${t.ammo}/${ammoMax}`, 'munitions'));
   let html = `<div class="panel-head"><h3>${def.name} <span class="pips">${'●'.repeat(t.path.length + 1)}${'○'.repeat(3 - t.path.length)}</span></h3><button data-act="close">✕</button></div>
+    ${links.map(text => `<div class="link-note">◆ ${text}</div>`).join('')}
+    ${combos[t.type] ? `<small>${combos[t.type]}</small>` : ''}
     ${names.length ? `<div class="crumbs">${names.join(' › ')}</div>` : ''}
     <div class="tiles">${tiles.join('')}</div>
     <div class="muted small">${(st.damage > 0 ? bits.slice(3) : bits).join(' · ')}</div>`;
@@ -867,6 +894,10 @@ function menuPanel(s: GameState): string {
   // Relancer : le stratège à tout moment, les autres joueurs seulement une fois la base tombée.
   const canRestart = role !== null && (role === 'strategist' || s.phase === 'over');
   return `<div class="panel-head"><h3>Menu · partie ${lobby!.code}</h3><button data-act="close">✕</button></div>
+    <details class="guide"><summary>Modules (${s.modules.length}) et compétences</summary>
+      ${s.modules.map(id => `<p><b>${MODULES[id].name}</b> · ${id === 'shield' && s.shieldSpent ? 'Utilisé' : MODULES[id].desc}</p>`).join('')}
+      ${Object.values(SKILLS).map(k => `<p><b>${k.name} · ${k.cooldown} s</b> · ${k.desc}</p>`).join('')}
+    </details>
     ${slots}<div class="chips"><button data-act="share">Inviter un joueur</button>${canFullscreen ? `<button data-act="fullscreen">${fsLabel()}</button>` : ''}</div>
     <div class="section">Partie</div>
     <div class="chips">
@@ -936,6 +967,7 @@ function buildPanel(s: GameState, high: boolean): string {
     const poor = s.scrap < price;
     detail = `<div class="detail"><div class="dhead"><img src="${towerIcon(previewType)}" alt="" /><div><b>${d.name}</b><div class="muted small">${d.desc}</div></div></div>
       <div class="tiles">${tiles.join('')}</div>
+      <small>${combos[previewType] ?? ''} ${SYNERGIES.filter(x => x.tower === previewType).map(x => x.desc).join(' ')}</small>
       ${roots.length ? `<div class="muted small">Voies d’amélioration : ${roots.join(' · ')} <button class="mini" data-act="tree" data-id="${previewType}">Voir l’arbre</button></div>` : ''}
       <button class="primary" data-act="build" data-id="${previewType}" ${poor ? 'disabled' : ''}>${poor ? `Il manque ${Math.ceil(price - s.scrap)}` : `Poser · ${price}`}</button></div>`;
   }
@@ -1035,7 +1067,7 @@ function renderAiPanel(s: GameState) {
   $<HTMLButtonElement>('ai-retreat').disabled = s.ai.orderCooldown > 0;
 }
 
-const SOURCE_NAME: Record<string, string> = { hero: 'Héros', competence: 'Compétences', piege: 'Pièges' };
+const SOURCE_NAME: Record<string, string> = { boom: 'Réaction en chaîne', hero: 'Héros', competence: 'Compétences', piege: 'Pièges' };
 const sourceName = (k: string) => SOURCE_NAME[k] ?? TOWERS[k as TowerTypeId]?.name ?? k;
 const duration = (sec: number) => `${Math.floor(sec / 60)} min ${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 
@@ -1091,8 +1123,8 @@ function renderModal(s: GameState) {
       <div class="stack">${nextMissionBtn(s)}<button data-act="shareSummary">Partager le bilan</button>${role ? (s.mission ? `<button data-act="restartSame">Rejouer la mission</button>` : `<button class="primary" data-act="restart">Rejouer · nouvelle carte</button><button data-act="restartSame">Rejouer · même carte</button>`) : '<p class="muted">Un joueur du salon peut relancer la partie.</p>'}
       <button data-act="home">Retour à l’accueil</button></div></div>`;
   } else if (s.rewardChoices && role === 'strategist') {
-    html = `<div class="box"><h2>Boss vaincu !</h2><p>Choisis une récompense :</p><div class="grid">${s.rewardChoices
-      .map((id) => `<button data-act="reward" data-id="${id}"><b>${REWARDS[id].name}</b><small>${REWARDS[id].desc}</small></button>`)
+    html = `<div class="box draft"><div class="genre">Vague ${s.wave} terminée</div><h2>Choisis un bonus</h2><p>Premier choix automatique dans <small class="cd">${Math.ceil(s.phaseTimer)} s</small></p><div class="draft-options">${s.rewardChoices
+      .map((id) => `<button data-act="reward" data-id="${id}"><span>${id in MODULES ? 'Module · cette partie' : id === 'tactique' ? 'Entraînement' : 'Immédiat'}</span><b>${REWARDS[id].name}</b><small>${REWARDS[id].desc}</small></button>`)
       .join('')}</div></div>`;
   }
   else if (treeView) html = treeModal(treeView.type, treeView.towerId);
@@ -1199,6 +1231,7 @@ function gameAction(ev: PointerEvent, btn: HTMLButtonElement | null) {
   const towerId = panel?.kind === 'tower' ? panel.id : -1;
   switch (btn.dataset.act) {
     case 'close': movingTower = null; return select(null);
+    case 'skill': cmd({ c: 'skill', id: id as SkillId }); break;
     case 'ready': cmd({ c: 'ready' }); break;
     case 'speed': net.send({ m: 'speed', speed: Number(id) }); break;
     case 'pause': net.send({ m: 'pause', on: !lobby!.paused }); break;

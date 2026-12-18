@@ -4262,6 +4262,7 @@ var TOWERS = {
 };
 var SYNERGY_RANGE = 1.5;
 var SYNERGIES = [
+  { tower: "foudre", neighbour: "relais", chainBonus: 1, desc: "Tesla pr\xE8s d\u2019un relais : un rebond suppl\xE9mentaire." },
   { tower: "canon", neighbour: "givre", damageMult: 1.2, desc: "Plasma pr\xE8s d\u2019un Cryo : +20 % de d\xE9g\xE2ts." },
   { tower: "canon", neighbour: "canon", cooldownMult: 0.92, desc: "Deux Plasmas voisins : cadence +8 %." },
   { tower: "baliste", neighbour: "canon", rangeBonus: 0.5, desc: "Rails pr\xE8s d\u2019un Plasma : +0,5 de port\xE9e." },
@@ -4448,7 +4449,7 @@ var GAME_CONFIG = {
   pickupRadius: 0.8,
   /** Réparer 100 % d'une tour coûte cette part de tout ce qui a été investi dedans. */
   repairCostRatio: 0.8,
-  /** Usure : réparer 100 % des PV retire cette part des PV max, définitivement. */
+  /** Usure : réparer 100 % des PV retire cette part des PV max, pour cette partie. */
   wearPerFullRepair: 0.06,
   minMaxHpFactor: 0.5,
   /** Pendant une vague, la réparation rapide ne remonte pas au-delà de ce seuil. */
@@ -4494,7 +4495,11 @@ var HERO_CONFIG = {
   revivePerWave: 5,
   /** Régénération près de la base. */
   baseRegen: 12,
-  baseRadius: 1.5
+  baseRadius: 1.5,
+  /** Blaster de base : faible, mais le héros n'est plus sans défense. */
+  damage: 6,
+  attackRange: 2.5,
+  attackCooldown: 0.9
 };
 var HERO_NODES = [
   { id: "sprinteur", name: "Sprinteur", desc: "Vitesse +35 %.", cost: 80, parent: null, stats: { speed: 4.9 } },
@@ -4505,7 +4510,20 @@ var HERO_NODES = [
   { id: "soudeur", name: "Soudeur", desc: "R\xE9paration \xE0 distance deux fois plus rapide.", cost: 130, parent: "bras-long", stats: { repairRate: 56 } },
   { id: "telecommande", name: "T\xE9l\xE9commande", desc: "Port\xE9e de r\xE9paration de 6 cases.", cost: 120, parent: "bras-long", stats: { repairRange: 6 } },
   { id: "artisan", name: "Artisan", desc: "Ses r\xE9parations n\u2019usent presque plus les tours.", cost: 130, parent: "econome", stats: { wearMult: 0.3 } },
-  { id: "ferrailleur", name: "Ferrailleur", desc: "R\xE9colte deux fois plus sur les gisements.", cost: 110, parent: "econome", stats: { harvestMult: 2 } }
+  { id: "ferrailleur", name: "Ferrailleur", desc: "R\xE9colte deux fois plus sur les gisements.", cost: 110, parent: "econome", stats: { harvestMult: 2 } },
+  // Niveau 3 de chaque voie.
+  { id: "mule", name: "Mule blind\xE9e", desc: "Porte 200 et encaisse mieux (180 PV).", cost: 180, parent: "porteur", stats: { carryCap: 200, maxHp: 180 } },
+  { id: "jetpack", name: "R\xE9acteurs dorsaux", desc: "Vitesse 7, 200 PV, se r\xE9g\xE9n\xE8re partout.", cost: 200, parent: "insaisissable", stats: { speed: 7, maxHp: 200, regen: 3 } },
+  { id: "nanobots", name: "Nanobots", desc: "R\xE9paration \xE0 distance ultra-rapide (90 PV/s).", cost: 200, parent: "soudeur", stats: { repairRate: 90 } },
+  { id: "drone", name: "Drone de r\xE9paration", desc: "R\xE9pare jusqu\u2019\xE0 9 cases de distance.", cost: 180, parent: "telecommande", stats: { repairRange: 9 } },
+  { id: "maitre-artisan", name: "Ma\xEEtre artisan", desc: "R\xE9parations moiti\xE9 prix et sans aucune usure.", cost: 190, parent: "artisan", stats: { wearMult: 0, repairCostMult: 0.5 } },
+  { id: "excavatrice", name: "Excavatrice", desc: "R\xE9colte 3,5 fois plus sur les gisements.", cost: 180, parent: "ferrailleur", stats: { harvestMult: 3.5 } },
+  // Voie combat : le blaster de base devient une vraie arme.
+  { id: "tireur", name: "Tireur", desc: "Blaster renforc\xE9 : d\xE9g\xE2ts \xD73, port\xE9e 3,5.", cost: 90, parent: null, stats: { damage: 18, attackRange: 3.5 } },
+  { id: "elite", name: "Tireur d\u2019\xE9lite", desc: "Gros d\xE9g\xE2ts \xE0 longue port\xE9e (45, port\xE9e 5).", cost: 140, parent: "tireur", stats: { damage: 45, attackRange: 5, attackCooldown: 1.1 } },
+  { id: "mitrailleur", name: "Mitrailleur", desc: "Tire tr\xE8s vite (4 tirs/s).", cost: 140, parent: "tireur", stats: { damage: 14, attackCooldown: 0.25 } },
+  { id: "canon-epaule", name: "Canon d\u2019\xE9paule", desc: "Obus explosifs (90, zone 1,3).", cost: 220, parent: "elite", stats: { damage: 90, attackRange: 5, attackSplash: 1.3, attackCooldown: 1.4 } },
+  { id: "gatling", name: "Gatling", desc: "6 tirs/s et 160 PV.", cost: 220, parent: "mitrailleur", stats: { damage: 20, attackCooldown: 0.16, maxHp: 160 } }
 ];
 var ABILITIES = {
   ralentir: { name: "Ralentir", desc: "Ralentit de 50 % une zone pendant 5 s.", cooldown: 25, radius: 2.5, duration: 5, power: 0.5, powerPerWave: 0 },
@@ -4513,11 +4531,26 @@ var ABILITIES = {
   surcharge: { name: "Surcharge", desc: "Une tour tire deux fois plus fort pendant 8 s, mais s\u2019ab\xEEme.", cooldown: 30, radius: 0, duration: 8, power: 2, powerPerWave: 0 }
 };
 var OVERCHARGE_SELF_DAMAGE = 0.04;
+var SKILLS = {
+  dash: { name: "Dash", cooldown: 5, duration: 0.6, radius: 0, desc: "Vitesse \xD73 pendant 0,6 s sur le trajet en cours." },
+  emp: { name: "IEM", cooldown: 25, duration: 2, radius: 3, desc: "Immobilise les ennemis \xE0 3 cases pendant 2 s." },
+  drone: { name: "Drone", cooldown: 45, duration: 10, radius: 3, desc: "R\xE9pare la tour la plus endommag\xE9e \xE0 3 cases pendant 10 s (12 PV/s)." }
+};
+var MODULES = {
+  arc: { name: "Supraconducteur", desc: "Deux rebonds suppl\xE9mentaires par tir Tesla." },
+  zero: { name: "Z\xE9ro absolu", desc: "Les ennemis givr\xE9s subissent 30 % de d\xE9g\xE2ts suppl\xE9mentaires." },
+  nano: { name: "Nanorobots", desc: "Chaque tour op\xE9rationnelle r\xE9cup\xE8re 1 PV par seconde." },
+  scrap: { name: "Ferrailleur", desc: "Les primes des ennemis augmentent de 20 %." },
+  turbo: { name: "Overclocking", desc: "Boulon se d\xE9place 35 % plus vite." },
+  boom: { name: "R\xE9action en cha\xEEne", desc: "15 % des \xE9liminations explosent sur 1,5 case (25 + 4 d\xE9g\xE2ts par vague), sans cascade." },
+  shield: { name: "Dernier rempart", desc: "Une fois, un impact fatal laisse le D\xF4me \xE0 1 PV." }
+};
 var REWARDS = {
+  ...MODULES,
   butin: { name: "Butin", desc: "Un gros apport de ressources." },
   "remise-a-neuf": { name: "Remise \xE0 neuf", desc: "Toutes les tours r\xE9par\xE9es gratuitement, sans usure." },
   renfort: { name: "Renfort", desc: "Efface l\u2019usure de toutes les tours." },
-  tactique: { name: "Tactique", desc: "Comp\xE9tences recharg\xE9es 15 % plus vite, d\xE9finitivement." }
+  tactique: { name: "Entra\xEEnement", desc: "Le blaster du h\xE9ros fait +25 % de d\xE9g\xE2ts, d\xE9finitivement." }
 };
 var WAVE_END_BONUS = { base: 20, perWave: 8 };
 var waveEndBonus = (wave) => WAVE_END_BONUS.base + WAVE_END_BONUS.perWave * wave;
@@ -4525,7 +4558,7 @@ var REWARD_SCRAP_BASE = 150;
 var REWARD_SCRAP_PER_WAVE = 10;
 
 // shared/src/sim/types.ts
-var HERO_COMMANDS = /* @__PURE__ */ new Set(["task", "heroUpgrade"]);
+var HERO_COMMANDS = /* @__PURE__ */ new Set(["task", "heroUpgrade", "skill"]);
 var roleOfCommand = (cmd) => HERO_COMMANDS.has(cmd.c) ? "hero" : "strategist";
 
 // shared/src/protocol.ts
@@ -4583,16 +4616,17 @@ function baseTowerStats(tower) {
   }
   return stats;
 }
-function effectiveTowerStats(tower, towers, map) {
+function synergyLinks(tower, towers) {
+  if (tower.hp <= 0 || tower.disabledFor > 0) return [];
+  return SYNERGIES.filter((s) => s.tower === tower.type).flatMap((syn) => towers.filter((o) => o.id !== tower.id && o.hp > 0 && !(o.disabledFor > 0) && o.type === syn.neighbour && dist(o.x, o.y, tower.x, tower.y) <= SYNERGY_RANGE).map((other) => ({ syn, other })));
+}
+function effectiveTowerStats(tower, towers, map, modules = []) {
   const stats = baseTowerStats(tower);
   const slot = map.slots[tower.slotId];
   if (slot?.high) stats.range *= 1 + MAP_CONFIG.highGroundRangeBonus;
-  for (const syn of SYNERGIES) {
-    if (syn.tower !== tower.type) continue;
-    const active = towers.some(
-      (o) => o.id !== tower.id && o.hp > 0 && o.type === syn.neighbour && dist(o.x, o.y, tower.x, tower.y) <= SYNERGY_RANGE
-    );
-    if (!active) continue;
+  if (tower.type === "foudre" && modules.includes("arc")) stats.chain += 2;
+  for (const syn of new Set(synergyLinks(tower, towers).map((link) => link.syn))) {
+    if (syn.chainBonus) stats.chain += syn.chainBonus;
     if (syn.damageMult) stats.damage *= syn.damageMult;
     if (syn.cooldownMult) stats.cooldown *= syn.cooldownMult;
     if (syn.rangeBonus) stats.range += syn.rangeBonus;
@@ -4624,7 +4658,12 @@ function heroStats(upgrades, perks) {
     carryCap: HERO_CONFIG.carryCap,
     repairCostMult: 1,
     wearMult: 1,
-    harvestMult: 1
+    harvestMult: 1,
+    damage: HERO_CONFIG.damage,
+    attackRange: HERO_CONFIG.attackRange,
+    attackCooldown: HERO_CONFIG.attackCooldown,
+    attackSplash: 0,
+    regen: 0
   };
   for (const id of upgrades) {
     const node = HERO_NODES.find((n) => n.id === id);
@@ -4740,10 +4779,11 @@ function decideHeroTask(game) {
     }
     if (best) return { kind: "collect", pickupId: best.id };
   }
-  if (!inWave) {
-    const timeLeft = s.phaseTimer;
+  const danger = Math.max(3, posture.avoidEnemies);
+  {
+    const timeLeft = inWave ? Infinity : s.phaseTimer;
     const backHome = (x, y) => (steps(x, y) + Math.abs(x - game.nearestDrop(x, y).x) + Math.abs(y - game.nearestDrop(x, y).y)) / stats.speed;
-    if (posture.prospect && hpFrac > 0.6) {
+    if (!inWave && posture.prospect && hpFrac > 0.6) {
       const zone = game.map.prospectZones.find((z) => s.prospects[z.id] <= s.wave && backHome(z.x, z.y) + GAME_CONFIG.prospectTime + 2 < timeLeft);
       if (zone || hero.task.kind === "prospect") return zone ? { kind: "prospect", zoneId: zone.id } : null;
     }
@@ -4751,7 +4791,8 @@ function decideHeroTask(game) {
       let best = null;
       game.map.deposits.forEach((dep) => {
         if (s.deposits[dep.id] <= 0) return;
-        if (backHome(dep.x, dep.y) + GAME_CONFIG.harvestTime + 1 > timeLeft) return;
+        if (inWave && (hpFrac < 0.5 || enemyNear(dep.x, dep.y, danger))) return;
+        if (!inWave && timeLeft < 4 && backHome(dep.x, dep.y) > 20) return;
         const drop2 = game.nearestDrop(dep.x, dep.y);
         const d = steps(dep.x, dep.y) + Math.abs(dep.x - drop2.x) + Math.abs(dep.y - drop2.y);
         if (!best || d < best.d) best = { id: dep.id, d };
@@ -4761,7 +4802,7 @@ function decideHeroTask(game) {
   }
   const hasDepot = game.state.towers.some((t) => t.hp > 0 && TOWERS[t.type].base.dropOff);
   if (hero.carry > 0) return { kind: "deliver" };
-  if (hpFrac < (hasDepot ? 0.6 : 1) || !atBase && !hasDepot) return { kind: "deliver" };
+  if (hpFrac < 0.6 || !atBase && !hasDepot) return { kind: "deliver" };
   return { kind: "idle" };
 }
 
@@ -4800,13 +4841,17 @@ var Game = class _Game {
       enemies: [],
       pickups: [],
       traps: [],
-      hero: { x: map.base.x, y: map.base.y, hp: HERO_CONFIG.maxHp, carry: 0, task: { kind: "idle" }, progress: 0, respawnIn: 0, waitingRevive: false, upgrades: [], perks: heroPerks },
+      hero: { x: map.base.x, y: map.base.y, hp: HERO_CONFIG.maxHp, carry: 0, task: { kind: "idle" }, progress: 0, respawnIn: 0, waitingRevive: false, upgrades: [], atkCd: 0, perks: heroPerks },
       deposits: map.deposits.map(() => GAME_CONFIG.depositStock),
       prospects: map.prospectZones.map(() => 0),
       ai: { repairBudgetPct: 0.3, repairThreshold: 0.6, posture: "equilibree", allowance: 0, spent: 0, order: null, orderCooldown: 0, message: "" },
       heroController: "ai",
       abilities: { ralentir: 0, foudre: 0, surcharge: 0 },
       cooldownMult: 1,
+      modules: [],
+      shieldSpent: false,
+      skills: { dash: 0, emp: 0, drone: 0 },
+      droneTarget: null,
       rewardChoices: null,
       toSpawn: 0,
       bossesKilled: 0,
@@ -4878,6 +4923,7 @@ var Game = class _Game {
       s.phaseTimer -= dt;
       if (s.phaseTimer <= 0) this.startWave();
     }
+    this.updateSkills(dt);
     this.updateEnemies(dt);
     this.updateTraps(dt);
     this.updateTowers(dt);
@@ -4949,9 +4995,11 @@ var Game = class _Game {
     s.scrap += bonus;
     this.emit({ t: "income", amount: bonus, wave: s.wave });
     s.deposits = s.deposits.map((d) => Math.min(GAME_CONFIG.depositStock, d + GAME_CONFIG.depositRegenPerWave));
-    if (isBossWave(s.wave)) {
-      const ids = this.rng.shuffle(Object.keys(REWARDS));
-      s.rewardChoices = ids.slice(0, 3);
+    if (s.wave > 0 && s.wave % 5 === 0) {
+      const pool = Object.keys(MODULES).filter((id) => !s.modules.includes(id));
+      const ids = this.rng.shuffle(pool).slice(0, 3);
+      if (ids.length < 3) ids.push(...this.rng.shuffle(["butin", "renfort", "remise-a-neuf", "tactique"]).slice(0, 3 - ids.length));
+      s.rewardChoices = ids;
     }
     this.resetAllowance();
   }
@@ -5056,7 +5104,7 @@ var Game = class _Game {
       let blockedBy = null;
       if (target) e.halted += dt;
       if (!target) {
-        let speed = def.speed;
+        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed;
         if (this.mud.has(Math.round(e.y) * this.map.width + Math.round(e.x))) speed *= MAP_CONFIG.mudSlowFactor;
         if (e.slowFor > 0) {
           e.slowFor -= dt;
@@ -5071,6 +5119,11 @@ var Game = class _Game {
         if (!def.boss) s.waveReach = Math.max(s.waveReach ?? 0, e.d / (path.length - 1));
         if (e.d >= path.length - 1) {
           s.baseHp -= def.leak;
+          if (s.baseHp <= 0 && !s.shieldSpent && s.modules.includes("shield")) {
+            s.baseHp = 1;
+            s.shieldSpent = true;
+            this.emit({ t: "msg", from: "jeu", text: "Dernier rempart activ\xE9 ! Le D\xF4me conserve 1 PV." });
+          }
           s.waveLeaked = (s.waveLeaked ?? 0) + def.leak;
           s.stats.leaks++;
           e.hp = 0;
@@ -5225,6 +5278,7 @@ var Game = class _Game {
   }
   damageEnemy(e, amount, pierce, src = "competence") {
     if (e.hp <= 0) return;
+    if ((e.frozenUntil ?? 0) > this.state.time && this.state.modules.includes("zero")) amount *= 1.3;
     const before = e.hp;
     const armor = ENEMIES[e.type].armor;
     if (armor && !pierce) amount = Math.max(amount * 0.25, amount - armor);
@@ -5239,11 +5293,19 @@ var Game = class _Game {
     const s = this.state;
     const boss = !!ENEMIES[e.type].boss;
     if (boss) s.bossesKilled++;
+    if (s.modules.includes("scrap")) e.bounty = Math.round(e.bounty * 1.2);
     const direct = Math.round(e.bounty * GAME_CONFIG.directBountyShare);
     s.scrap += direct;
     const dropped = e.bounty - direct;
     if (dropped > 0) s.pickups.push({ id: this.nextId++, x: e.x, y: e.y, value: dropped, ttl: GAME_CONFIG.pickupTtl });
     this.emit({ t: "death", x: e.x, y: e.y, boss });
+    if (src !== "boom" && s.modules.includes("boom") && this.rng.chance(0.15)) {
+      this.emit({ t: "combo", x: e.x, y: e.y, radius: 1.5, label: "R\xE9action" });
+      for (const other of s.enemies) {
+        if (other.hp > 0 && dist(e.x, e.y, other.x, other.y) <= 1.5)
+          this.damageEnemy(other, 25 + 4 * s.wave, false, "boom");
+      }
+    }
   }
   // ------------------------------------------------------------------ tours
   updateTowers(dt) {
@@ -5254,7 +5316,8 @@ var Game = class _Game {
         t.disabledFor -= dt;
         continue;
       }
-      const stats = effectiveTowerStats(t, s.towers, this.map);
+      if (s.modules.includes("nano")) t.hp = Math.min(towerMaxHp(t), t.hp + dt);
+      const stats = effectiveTowerStats(t, s.towers, this.map, s.modules);
       if (stats.income > 0) s.scrap += stats.income * dt;
       if (stats.auraHeal > 0) {
         for (const o of s.towers) {
@@ -5312,11 +5375,32 @@ var Game = class _Game {
           e.dotFor = stats.dotDuration;
           e.dotSrc = t.id;
         }
-        this.damageEnemy(e, amount, stats.pierceShield, t);
+        if (e.hp <= 0) return;
+        if (t.type === "givre") e.frozenUntil = s.time + stats.slowDuration;
+        if (t.type === "laser") e.markedUntil = s.time + 2;
+        const breach = t.type === "canon" && (e.markedUntil ?? 0) > s.time;
+        const shatter = t.type === "canon" && (e.frozenUntil ?? 0) > s.time;
+        if (breach) {
+          e.markedUntil = 0;
+          this.emit({ t: "combo", x: e.x, y: e.y, radius: 0.5, label: "Br\xE8che" });
+        }
+        this.damageEnemy(e, amount, stats.pierceShield || breach, t);
+        if (shatter) {
+          e.frozenUntil = 0;
+          this.emit({ t: "combo", x: e.x, y: e.y, radius: 1.2, label: "Fracas" });
+          for (const near of s.enemies) {
+            if (near !== e && near.hp > 0 && dist(e.x, e.y, near.x, near.y) <= 1.2)
+              this.damageEnemy(near, amount * 0.35, false, t);
+          }
+        }
       };
       const beamAngle = Math.atan2(ty - t.y, tx - t.x);
       if (stats.shape === "line") t.facing = (Math.round(beamAngle / (Math.PI / 4)) % 8 + 8) % 8;
-      const victims = stats.shape === "line" ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
+      const cold = (target.frozenUntil ?? 0) > s.time;
+      const railBonus = cold && t.type === "baliste" && stats.shape === "line" ? 1.5 : 0;
+      const arcBonus = cold && t.type === "foudre" ? 1 : 0;
+      if (railBonus || arcBonus) this.emit({ t: "combo", x: tx, y: ty, radius: 0.6, label: railBonus ? "Surport\xE9e" : "Conduction" });
+      const victims = stats.shape === "line" ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range + railBonus, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
       for (const e of victims) strike(e, damage);
       let chain;
       if (stats.chain > 0) {
@@ -5324,7 +5408,7 @@ var Game = class _Game {
         let from = target;
         let mult = 1;
         chain = [];
-        for (let i = 0; i < stats.chain; i++) {
+        for (let i = 0; i < stats.chain + arcBonus; i++) {
           let next = null;
           let bestD = stats.chainRange;
           for (const e of s.enemies) {
@@ -5343,8 +5427,8 @@ var Game = class _Game {
           from = next;
         }
       }
-      const ex = stats.shape === "line" ? t.x + Math.cos(beamAngle) * stats.range : tx;
-      const ey = stats.shape === "line" ? t.y + Math.sin(beamAngle) * stats.range : ty;
+      const ex = stats.shape === "line" ? t.x + Math.cos(beamAngle) * (stats.range + railBonus) : tx;
+      const ey = stats.shape === "line" ? t.y + Math.sin(beamAngle) * (stats.range + railBonus) : ty;
       this.emit({ t: "shot", kind: t.type, fx: t.x, fy: t.y, tx: ex, ty: ey, splash: stats.splash, ...chain?.length ? { chain } : {} });
     }
   }
@@ -5449,7 +5533,8 @@ var Game = class _Game {
       return false;
     }
     const d = dist(hero.x, hero.y, gx, gy);
-    const stepLen = heroStats(hero.upgrades, hero.perks).speed * dt;
+    const boost = this.state.skills.dash >= SKILLS.dash.cooldown - SKILLS.dash.duration - 1e-8 ? 3 : 1;
+    const stepLen = heroStats(hero.upgrades, hero.perks).speed * dt * boost * (this.state.modules.includes("turbo") ? 1.35 : 1);
     if (d <= stepLen) {
       hero.x = gx;
       hero.y = gy;
@@ -5473,11 +5558,65 @@ var Game = class _Game {
     }
     return best;
   }
+  /** Blaster du héros : tir automatique sur l'ennemi le plus proche à portée, et régénération éventuelle. */
+  heroCombat(dt) {
+    const s = this.state;
+    const hero = s.hero;
+    if (hero.respawnIn > 0) return;
+    const stats = heroStats(hero.upgrades, hero.perks);
+    if (stats.regen > 0) hero.hp = Math.min(stats.maxHp, hero.hp + stats.regen * dt);
+    hero.atkCd = Math.max(0, (hero.atkCd ?? 0) - dt);
+    if (hero.atkCd > 0 || stats.damage <= 0) return;
+    let target = null;
+    let bd = stats.attackRange;
+    for (const e of s.enemies) {
+      if (e.hp <= 0) continue;
+      const d = dist(e.x, e.y, hero.x, hero.y);
+      if (d <= bd) {
+        bd = d;
+        target = e;
+      }
+    }
+    if (!target) return;
+    hero.atkCd = stats.attackCooldown;
+    const dmg = stats.damage * (1 + s.wave * 0.04) / (s.cooldownMult || 1);
+    const victims = stats.attackSplash > 0 ? s.enemies.filter((e) => e.hp > 0 && dist(e.x, e.y, target.x, target.y) <= stats.attackSplash) : [target];
+    for (const e of victims) this.damageEnemy(e, dmg, false, "hero");
+    this.emit({ t: "shot", kind: "canon", fx: hero.x, fy: hero.y, tx: target.x, ty: target.y, splash: stats.attackSplash, hero: true });
+  }
+  updateSkills(dt) {
+    const s = this.state;
+    const h = s.hero;
+    const drone = SKILLS.drone;
+    const remaining = s.skills.drone - (drone.cooldown - drone.duration);
+    s.droneTarget = null;
+    if (remaining > 0 && h.respawnIn <= 0) {
+      let missing = 0;
+      let target;
+      for (const tower of s.towers) {
+        if (tower.hp <= 0 || dist(h.x, h.y, tower.x, tower.y) > drone.radius) continue;
+        const deficit = towerMaxHp(tower) - tower.hp;
+        if (deficit > missing) {
+          missing = deficit;
+          target = tower;
+        }
+      }
+      if (target) {
+        s.droneTarget = target.id;
+        target.hp += Math.min(missing, 12 * Math.min(dt, remaining));
+      }
+    }
+    for (const id of Object.keys(SKILLS)) {
+      const next = s.skills[id] - dt;
+      s.skills[id] = next < 1e-8 ? 0 : next;
+    }
+  }
   updateHero(dt) {
     const s = this.state;
     const hero = s.hero;
     const stats = heroStats(hero.upgrades, hero.perks);
     const base2 = this.map.base;
+    this.heroCombat(dt);
     if (hero.respawnIn > 0) {
       hero.respawnIn -= dt;
       if (hero.respawnIn <= 0) {
@@ -5524,7 +5663,7 @@ var Game = class _Game {
         break;
       case "deliver": {
         const hasDepot = this.nearestDrop(hero.x, hero.y) !== base2 || s.towers.some((t) => t.hp > 0 && TOWERS[t.type].base.dropOff);
-        if (hero.carry === 0 && (hero.hp >= stats.maxHp || hasDepot && hero.hp >= stats.maxHp * 0.6 && dist(hero.x, hero.y, base2.x, base2.y) > HERO_CONFIG.baseRadius)) return done();
+        if (hero.carry === 0 && (hero.hp >= stats.maxHp * 0.85 || hasDepot && hero.hp >= stats.maxHp * 0.6 && dist(hero.x, hero.y, base2.x, base2.y) > HERO_CONFIG.baseRadius)) return done();
         const drop = hero.carry > 0 ? this.nearestDrop(hero.x, hero.y) : base2;
         this.moveHero(drop.x, drop.y, 0.5, dt);
         break;
@@ -5677,8 +5816,26 @@ var Game = class _Game {
       return true;
     };
     const poor = "Pas assez de ressources.";
+    if (cmd.c === "skill") {
+      if (role !== "hero" && !(role === "strategist" && s.heroController === "ai")) return "Boulon est pilot\xE9 par un joueur.";
+      if (typeof cmd.id !== "string" || !Object.hasOwn(SKILLS, cmd.id)) return "Comp\xE9tence inconnue.";
+      if (s.hero.respawnIn > 0 || s.hero.hp <= 0) return "Boulon est hors service.";
+      if (s.skills[cmd.id] > 0) return "Comp\xE9tence en recharge.";
+      const { x, y } = s.hero;
+      const skill = SKILLS[cmd.id];
+      if (cmd.id === "emp") {
+        const targets = s.enemies.filter((e) => e.hp > 0 && dist(x, y, e.x, e.y) <= skill.radius);
+        if (!targets.length) return "Aucun ennemi \xE0 port\xE9e de l\u2019IEM.";
+        for (const e of targets) e.lockedUntil = s.time + skill.duration;
+      }
+      if (cmd.id === "dash" && s.hero.task.kind === "idle") return "Donne une destination \xE0 Boulon avant le dash.";
+      s.skills[cmd.id] = skill.cooldown;
+      this.emit({ t: "skill", id: cmd.id, x, y });
+      return null;
+    }
     if (cmd.c === "task" || cmd.c === "heroUpgrade") {
-      if (role !== "hero") return "Commande r\xE9serv\xE9e au h\xE9ros.";
+      const stratForAi = cmd.c === "heroUpgrade" && role === "strategist" && s.heroController === "ai";
+      if (role !== "hero" && !stratForAi) return "Commande r\xE9serv\xE9e au h\xE9ros.";
       if (cmd.c === "heroUpgrade") {
         const last = s.hero.upgrades.length ? s.hero.upgrades[s.hero.upgrades.length - 1] : null;
         const node = HERO_NODES.find((n) => n.id === cmd.nodeId);
@@ -5842,30 +5999,8 @@ var Game = class _Game {
         t.targeting = cmd.mode;
         return null;
       }
-      case "ability": {
-        const def = ABILITIES[cmd.id];
-        if (!def) return "Comp\xE9tence inconnue.";
-        if (s.abilities[cmd.id] > 0) return "Comp\xE9tence en recharge.";
-        if (cmd.id === "surcharge") {
-          const t = cmd.towerId !== void 0 ? tower(cmd.towerId) : void 0;
-          if (!t || t.hp <= 0) return "Choisis une tour active.";
-          t.overchargeFor = def.duration;
-          this.emit({ t: "ability", id: cmd.id, x: t.x, y: t.y, radius: 0.6 });
-        } else {
-          if (typeof cmd.x !== "number" || typeof cmd.y !== "number" || !Number.isFinite(cmd.x + cmd.y)) return "Choisis une zone.";
-          const { x, y } = cmd;
-          for (const e of s.enemies) {
-            if (dist(e.x, e.y, x, y) > def.radius) continue;
-            if (cmd.id === "ralentir") {
-              e.slowFactor = Math.max(e.slowFor > 0 ? e.slowFactor : 0, def.power);
-              e.slowFor = Math.max(e.slowFor, def.duration);
-            } else this.damageEnemy(e, def.power + def.powerPerWave * s.wave, false);
-          }
-          this.emit({ t: "ability", id: cmd.id, x, y, radius: def.radius });
-        }
-        s.abilities[cmd.id] = def.cooldown * s.cooldownMult;
-        return null;
-      }
+      case "ability":
+        return "Les comp\xE9tences ne sont plus disponibles.";
       case "aiSettings": {
         const n = cmd.settings ?? {};
         const clamp = (v, lo, hi, fallback) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
@@ -5912,7 +6047,8 @@ var Game = class _Game {
   applyReward(id) {
     const s = this.state;
     s.rewardChoices = null;
-    if (id === "butin") s.scrap += REWARD_SCRAP_BASE + REWARD_SCRAP_PER_WAVE * s.wave;
+    if (Object.hasOwn(MODULES, id)) s.modules.push(id);
+    else if (id === "butin") s.scrap += REWARD_SCRAP_BASE + REWARD_SCRAP_PER_WAVE * s.wave;
     else if (id === "remise-a-neuf") for (const t of s.towers) t.hp = towerMaxHp(t);
     else if (id === "renfort")
       for (const t of s.towers) {
@@ -5920,7 +6056,7 @@ var Game = class _Game {
         t.maxHpFactor = 1;
         t.hp = towerMaxHp(t) * frac;
       }
-    else if (id === "tactique") s.cooldownMult *= 0.85;
+    else if (id === "tactique") s.cooldownMult *= 0.8;
     this.emit({ t: "msg", from: "jeu", text: `R\xE9compense : ${REWARDS[id].name}.` });
   }
 };
@@ -6121,7 +6257,8 @@ var Room = class {
         if (!this.game) return;
         const cmd = msg.cmd;
         if (!cmd || typeof cmd !== "object" || typeof cmd.c !== "string") return;
-        if (!client.role || roleOfCommand(cmd) !== client.role) return this.send(client, { m: "error", text: "Cette action n\u2019est pas dans ton r\xF4le." });
+        const stratForAi = (cmd.c === "heroUpgrade" || cmd.c === "skill") && client.role === "strategist" && this.game.state.heroController === "ai";
+        if (!client.role || roleOfCommand(cmd) !== client.role && !stratForAi) return this.send(client, { m: "error", text: "Cette action n\u2019est pas dans ton r\xF4le." });
         let error;
         try {
           error = this.game.apply(client.role, cmd);

@@ -14,6 +14,7 @@ import {
   THREAT,
 } from '../config/enemies';
 import {
+  SKILLS, SkillId, MODULES, ModuleId,
   ABILITIES,
   AbilityId,
   GAME_CONFIG as G,
@@ -131,6 +132,8 @@ export class Game {
       heroController: 'ai',
       abilities: { ralentir: 0, foudre: 0, surcharge: 0 },
       cooldownMult: 1,
+      modules: [], shieldSpent: false,
+      skills: { dash: 0, emp: 0, drone: 0 }, droneTarget: null,
       rewardChoices: null,
       toSpawn: 0,
       bossesKilled: 0,
@@ -201,6 +204,7 @@ export class Game {
       if (s.phaseTimer <= 0) this.startWave();
     }
 
+    this.updateSkills(dt);
     this.updateEnemies(dt);
     this.updateTraps(dt);
     this.updateTowers(dt);
@@ -280,9 +284,11 @@ export class Game {
     s.scrap += bonus;
     this.emit({ t: 'income', amount: bonus, wave: s.wave });
     s.deposits = s.deposits.map((d) => Math.min(G.depositStock, d + G.depositRegenPerWave));
-    if (isBossWave(s.wave)) {
-      const ids = this.rng.shuffle(Object.keys(REWARDS) as RewardId[]);
-      s.rewardChoices = ids.slice(0, 3);
+    if (s.wave > 0 && s.wave % 5 === 0) {
+      const pool = (Object.keys(MODULES) as ModuleId[]).filter(id => !s.modules.includes(id));
+      const ids: RewardId[] = this.rng.shuffle(pool).slice(0, 3);
+      if (ids.length < 3) ids.push(...this.rng.shuffle<RewardId>(['butin', 'renfort', 'remise-a-neuf', 'tactique']).slice(0, 3 - ids.length));
+      s.rewardChoices = ids;
     }
     this.resetAllowance();
   }
@@ -395,7 +401,7 @@ export class Game {
       let blockedBy: TrapState | null = null;
       if (target) e.halted += dt;
       if (!target) {
-        let speed = def.speed;
+        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed;
         if (this.mud.has(Math.round(e.y) * this.map.width + Math.round(e.x))) speed *= MAP_CONFIG.mudSlowFactor;
         if (e.slowFor > 0) {
           e.slowFor -= dt;
@@ -411,6 +417,11 @@ export class Game {
         if (!def.boss) s.waveReach = Math.max(s.waveReach ?? 0, e.d / (path.length - 1));
         if (e.d >= path.length - 1) {
           s.baseHp -= def.leak;
+          if (s.baseHp <= 0 && !s.shieldSpent && s.modules.includes('shield')) {
+            s.baseHp = 1;
+            s.shieldSpent = true;
+            this.emit({ t: 'msg', from: 'jeu', text: 'Dernier rempart activé ! Le Dôme conserve 1 PV.' });
+          }
           s.waveLeaked = (s.waveLeaked ?? 0) + def.leak;
           s.stats.leaks++;
           e.hp = 0;
@@ -579,6 +590,7 @@ export class Game {
 
   private damageEnemy(e: EnemyState, amount: number, pierce: boolean, src: TowerState | string = 'competence') {
     if (e.hp <= 0) return;
+    if ((e.frozenUntil ?? 0) > this.state.time && this.state.modules.includes('zero')) amount *= 1.3;
     const before = e.hp;
     const armor = ENEMIES[e.type].armor;
     if (armor && !pierce) amount = Math.max(amount * 0.25, amount - armor);
@@ -593,11 +605,19 @@ export class Game {
     const s = this.state;
     const boss = !!ENEMIES[e.type].boss;
     if (boss) s.bossesKilled++;
+    if (s.modules.includes('scrap')) e.bounty = Math.round(e.bounty * 1.2);
     const direct = Math.round(e.bounty * G.directBountyShare);
     s.scrap += direct;
     const dropped = e.bounty - direct;
     if (dropped > 0) s.pickups.push({ id: this.nextId++, x: e.x, y: e.y, value: dropped, ttl: G.pickupTtl });
     this.emit({ t: 'death', x: e.x, y: e.y, boss });
+    if (src !== 'boom' && s.modules.includes('boom') && this.rng.chance(0.15)) {
+      this.emit({ t: 'combo', x: e.x, y: e.y, radius: 1.5, label: 'Réaction' });
+      for (const other of s.enemies) {
+        if (other.hp > 0 && dist(e.x, e.y, other.x, other.y) <= 1.5)
+          this.damageEnemy(other, 25 + 4 * s.wave, false, 'boom');
+      }
+    }
   }
 
   // ------------------------------------------------------------------ tours
@@ -610,7 +630,8 @@ export class Game {
         t.disabledFor -= dt;
         continue;
       }
-      const stats = effectiveTowerStats(t, s.towers, this.map);
+      if (s.modules.includes('nano')) t.hp = Math.min(towerMaxHp(t), t.hp + dt);
+      const stats = effectiveTowerStats(t, s.towers, this.map, s.modules);
       // Effets passifs des relais : production de ressources et réparation gratuite des voisines.
       if (stats.income > 0) s.scrap += stats.income * dt;
       if (stats.auraHeal > 0) {
@@ -675,11 +696,32 @@ export class Game {
           e.dotFor = stats.dotDuration;
           e.dotSrc = t.id;
         }
-        this.damageEnemy(e, amount, stats.pierceShield, t);
+        if (e.hp <= 0) return;
+        if (t.type === 'givre') e.frozenUntil = s.time + stats.slowDuration;
+        if (t.type === 'laser') e.markedUntil = s.time + 2;
+        const breach = t.type === 'canon' && (e.markedUntil ?? 0) > s.time;
+        const shatter = t.type === 'canon' && (e.frozenUntil ?? 0) > s.time;
+        if (breach) {
+          e.markedUntil = 0;
+          this.emit({ t: 'combo', x: e.x, y: e.y, radius: 0.5, label: 'Brèche' });
+        }
+        this.damageEnemy(e, amount, stats.pierceShield || breach, t);
+        if (shatter) {
+          e.frozenUntil = 0;
+          this.emit({ t: 'combo', x: e.x, y: e.y, radius: 1.2, label: 'Fracas' });
+          for (const near of s.enemies) {
+            if (near !== e && near.hp > 0 && dist(e.x, e.y, near.x, near.y) <= 1.2)
+              this.damageEnemy(near, amount * 0.35, false, t);
+          }
+        }
       };
       const beamAngle = Math.atan2(ty - t.y, tx - t.x);
       if (stats.shape === 'line') t.facing = ((Math.round(beamAngle / (Math.PI / 4)) % 8) + 8) % 8;
-      const victims = stats.shape === 'line' ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
+      const cold = (target.frozenUntil ?? 0) > s.time;
+      const railBonus = cold && t.type === 'baliste' && stats.shape === 'line' ? 1.5 : 0;
+      const arcBonus = cold && t.type === 'foudre' ? 1 : 0;
+      if (railBonus || arcBonus) this.emit({ t: 'combo', x: tx, y: ty, radius: 0.6, label: railBonus ? 'Surportée' : 'Conduction' });
+      const victims = stats.shape === 'line' ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range + railBonus, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
       for (const e of victims) strike(e, damage);
       // Foudre : l'éclair rebondit de proche en proche sur des ennemis encore intacts, en perdant de la puissance.
       let chain: number[] | undefined;
@@ -688,7 +730,7 @@ export class Game {
         let from = target;
         let mult = 1;
         chain = [];
-        for (let i = 0; i < stats.chain; i++) {
+        for (let i = 0; i < stats.chain + arcBonus; i++) {
           let next: EnemyState | null = null;
           let bestD = stats.chainRange;
           for (const e of s.enemies) {
@@ -708,8 +750,8 @@ export class Game {
         }
       }
       // Le trait perçant est dessiné jusqu'au bout de sa portée.
-      const ex = stats.shape === 'line' ? t.x + Math.cos(beamAngle) * stats.range : tx;
-      const ey = stats.shape === 'line' ? t.y + Math.sin(beamAngle) * stats.range : ty;
+      const ex = stats.shape === 'line' ? t.x + Math.cos(beamAngle) * (stats.range + railBonus) : tx;
+      const ey = stats.shape === 'line' ? t.y + Math.sin(beamAngle) * (stats.range + railBonus) : ty;
       this.emit({ t: 'shot', kind: t.type, fx: t.x, fy: t.y, tx: ex, ty: ey, splash: stats.splash, ...(chain?.length ? { chain } : {}) });
     }
   }
@@ -824,7 +866,8 @@ export class Game {
       return false; // cible inaccessible
     }
     const d = dist(hero.x, hero.y, gx, gy);
-    const stepLen = heroStats(hero.upgrades, hero.perks).speed * dt;
+    const boost = this.state.skills.dash >= SKILLS.dash.cooldown - SKILLS.dash.duration - 1e-8 ? 3 : 1;
+    const stepLen = heroStats(hero.upgrades, hero.perks).speed * dt * boost * (this.state.modules.includes('turbo') ? 1.35 : 1);
     if (d <= stepLen) {
       hero.x = gx;
       hero.y = gy;
@@ -875,6 +918,31 @@ export class Game {
     const victims = stats.attackSplash > 0 ? s.enemies.filter((e) => e.hp > 0 && dist(e.x, e.y, target!.x, target!.y) <= stats.attackSplash) : [target];
     for (const e of victims) this.damageEnemy(e, dmg, false, 'hero');
     this.emit({ t: 'shot', kind: 'canon', fx: hero.x, fy: hero.y, tx: target.x, ty: target.y, splash: stats.attackSplash, hero: true });
+  }
+
+  private updateSkills(dt: number) {
+    const s = this.state;
+    const h = s.hero;
+    const drone = SKILLS.drone;
+    const remaining = s.skills.drone - (drone.cooldown - drone.duration);
+    s.droneTarget = null;
+    if (remaining > 0 && h.respawnIn <= 0) {
+      let missing = 0;
+      let target: TowerState | undefined;
+      for (const tower of s.towers) {
+        if (tower.hp <= 0 || dist(h.x, h.y, tower.x, tower.y) > drone.radius) continue;
+        const deficit = towerMaxHp(tower) - tower.hp;
+        if (deficit > missing) { missing = deficit; target = tower; }
+      }
+      if (target) {
+        s.droneTarget = target.id;
+        target.hp += Math.min(missing, 12 * Math.min(dt, remaining));
+      }
+    }
+    for (const id of Object.keys(SKILLS) as SkillId[]) {
+      const next = s.skills[id] - dt;
+      s.skills[id] = next < 1e-8 ? 0 : next;
+    }
   }
 
   private updateHero(dt: number) {
@@ -1096,6 +1164,24 @@ export class Game {
     };
     const poor = 'Pas assez de ressources.';
 
+    if (cmd.c === 'skill') {
+      if (role !== 'hero' && !(role === 'strategist' && s.heroController === 'ai')) return 'Boulon est piloté par un joueur.';
+      if (typeof cmd.id !== 'string' || !Object.hasOwn(SKILLS, cmd.id)) return 'Compétence inconnue.';
+      if (s.hero.respawnIn > 0 || s.hero.hp <= 0) return 'Boulon est hors service.';
+      if (s.skills[cmd.id] > 0) return 'Compétence en recharge.';
+      const { x, y } = s.hero;
+      const skill = SKILLS[cmd.id];
+      if (cmd.id === 'emp') {
+        const targets = s.enemies.filter(e => e.hp > 0 && dist(x, y, e.x, e.y) <= skill.radius);
+        if (!targets.length) return 'Aucun ennemi à portée de l’IEM.';
+        for (const e of targets) e.lockedUntil = s.time + skill.duration;
+      }
+      if (cmd.id === 'dash' && s.hero.task.kind === 'idle') return 'Donne une destination à Boulon avant le dash.';
+      s.skills[cmd.id] = skill.cooldown;
+      this.emit({ t: 'skill', id: cmd.id, x, y });
+      return null;
+    }
+
     if (cmd.c === 'task' || cmd.c === 'heroUpgrade') {
       // Quand l'IA pilote le héros, c'est le stratège qui choisit ses améliorations.
       const stratForAi = cmd.c === 'heroUpgrade' && role === 'strategist' && s.heroController === 'ai';
@@ -1297,7 +1383,8 @@ export class Game {
   private applyReward(id: RewardId) {
     const s = this.state;
     s.rewardChoices = null;
-    if (id === 'butin') s.scrap += REWARD_SCRAP_BASE + REWARD_SCRAP_PER_WAVE * s.wave;
+    if (Object.hasOwn(MODULES, id)) s.modules.push(id as ModuleId);
+    else if (id === 'butin') s.scrap += REWARD_SCRAP_BASE + REWARD_SCRAP_PER_WAVE * s.wave;
     else if (id === 'remise-a-neuf') for (const t of s.towers) t.hp = towerMaxHp(t);
     else if (id === 'renfort')
       for (const t of s.towers) {

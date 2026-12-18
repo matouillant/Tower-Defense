@@ -71,16 +71,20 @@ export function baseTowerStats(tower: Pick<TowerState, 'type' | 'path'> & { rang
 }
 
 /** Stats effectives : ajoute le bonus de hauteur et les synergies avec les tours voisines actives. */
-export function effectiveTowerStats(tower: TowerState, towers: TowerState[], map: GameMap): TowerStats {
+export function synergyLinks(tower: TowerState, towers: TowerState[]) {
+  if (tower.hp <= 0 || tower.disabledFor > 0) return [];
+  return SYNERGIES.filter(s => s.tower === tower.type).flatMap(syn =>
+    towers.filter(o => o.id !== tower.id && o.hp > 0 && !(o.disabledFor > 0) && o.type === syn.neighbour &&
+      dist(o.x, o.y, tower.x, tower.y) <= SYNERGY_RANGE).map(other => ({ syn, other })));
+}
+
+export function effectiveTowerStats(tower: TowerState, towers: TowerState[], map: GameMap, modules: readonly string[] = []): TowerStats {
   const stats = baseTowerStats(tower);
   const slot = map.slots[tower.slotId];
   if (slot?.high) stats.range *= 1 + MAP_CONFIG.highGroundRangeBonus;
-  for (const syn of SYNERGIES) {
-    if (syn.tower !== tower.type) continue;
-    const active = towers.some(
-      (o) => o.id !== tower.id && o.hp > 0 && o.type === syn.neighbour && dist(o.x, o.y, tower.x, tower.y) <= SYNERGY_RANGE,
-    );
-    if (!active) continue;
+  if (tower.type === 'foudre' && modules.includes('arc')) stats.chain += 2;
+  for (const syn of new Set(synergyLinks(tower, towers).map(link => link.syn))) {
+    if (syn.chainBonus) stats.chain += syn.chainBonus;
     if (syn.damageMult) stats.damage *= syn.damageMult;
     if (syn.cooldownMult) stats.cooldown *= syn.cooldownMult;
     if (syn.rangeBonus) stats.range += syn.rangeBonus;
