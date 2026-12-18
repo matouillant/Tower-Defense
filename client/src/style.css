@@ -383,3 +383,97 @@ button.mission.on { background: #12304a; color: #fff; }
   #bar .mini-launch { font-size: 13px; padding: 7px 10px; }
   #panel button.up { min-height: 64px; }
 }
+
+/* Pont orbital */
+#lobby {
+  background:
+    radial-gradient(1px 1px at 14px 28px, #b1eaff 60%, transparent) 0 0 / 113px 97px,
+    radial-gradient(1px 1px at 55px 11px, #adbfff88 60%, transparent) 0 0 / 73px 61px,
+    radial-gradient(ellipse at 18% 0%, #154361, transparent 53%),
+    radial-gradient(ellipse at 85% 105%, #39265e, transparent 60%), #070f23;
+}
+#lobby .home-grid {
+  margin: auto;
+  max-width: 990px;
+  display: grid;
+  grid-template-columns: 1fr minmax(360px, 43%);
+  align-items: center;
+  gap: 7%;
+}
+.cover { color: white; text-align: center; }
+.cover h1 {
+  margin: 0;
+  font-size: clamp(56px, 7vw, 94px);
+  font-weight: 900;
+  line-height: .96;
+  text-transform: uppercase;
+  letter-spacing: -.045em;
+  text-shadow: 0 5px #204675, 0 10px 24px #020916;
+}
+.cover h1 span { display: block; color: #ffda65; font-size: .73em; }
+.genre { color: #79ebff; letter-spacing: .18em; font-weight: 700; font-size: 13px; text-transform: uppercase; }
+.cover .pitch { max-width: 390px; margin: 24px auto 0; color: #c3d6ef; line-height: 1.55; }
+.orbit {
+  position: relative;
+  width: min(250px, 32vh);
+  aspect-ratio: 1;
+  margin: 0 auto 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #65efff, #2078ae 50%, #132250 72%);
+  box-shadow: inset 3px 4px 8px #adffff, 0 0 45px #35dfff55;
+}
+.orbit::before, .orbit::after {
+  content: '';
+  position: absolute;
+  inset: 34% -28%;
+  border: 2px solid #78eeff88;
+  border-radius: 50%;
+  transform: rotate(-18deg);
+}
+.orbit::after { inset: -5%; border: 2px dashed #91eeff55; }
+.orbit img { rotate: -90deg; position: relative; z-index: 1; width: 100%; filter: drop-shadow(0 12px 9px #04112899); }
+@media (prefers-reduced-motion: no-preference) {
+  .orbit img { animation: hoverBot 4s ease-in-out infinite alternate; }
+  @keyframes hoverBot { to { transform: translateY(-5%) rotate(5deg); } }
+}
+.console { display: grid; gap: 14px; min-width: 0; }
+.console > :is(button,p) { justify-self: center; margin: 0; }
+#lobby .card {
+  background: linear-gradient(125deg,#142c48f7,#0c172efc);
+  border: 1px solid #406181;
+  box-shadow: inset 0 1px #acdfff24, 0 8px 20px #01081755;
+  padding: 18px;
+}
+#lobby input { min-width: 0; border: 1px solid #426081; }
+#lobby input::placeholder { color: #9eb4cd; }
+#lobby .card small { color: #b6cbe4; }
+#lobby button.primary { background: #64e6fa; color: #052034; border: 1px solid #b5ffff; box-shadow: 0 3px #18729b; }
+#lobby button[data-act="create"], #lobby button[data-act="start"] {
+  background: linear-gradient(#ffe785,#ffbd45);
+  border-color: #fff2a5;
+  box-shadow: 0 4px #a55920;
+  font-size: 18px;
+  font-weight: 800;
+  padding: 11px;
+}
+button:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+@media (hover: hover) {
+  #lobby button:enabled:hover { filter: brightness(1.12); }
+}
+#hud, #bar { background: linear-gradient(110deg,#102b44,#091428 55%,#191d3c); }
+#hud .heart { position: relative; overflow: hidden; }
+.heart meter { position: absolute; inset: auto 0 0; width: 100%; height: 3px; appearance: none; background: #502035; border: none; }
+.heart meter::-webkit-meter-bar { background: #502035; border: none; }
+.heart meter::-webkit-meter-optimum-value { background: #ff6982; }
+.heart meter::-moz-meter-bar { background: #ff6982; }
+#hud .heart.critical { background: #791c36; border-color: #ff8596; color: white; }
+@media (max-width: 780px) {
+  #lobby .home-grid { max-width: 460px; grid-template-columns: minmax(0,1fr); gap: 18px; }
+  .cover { display: flex; align-items: center; gap: 16px; text-align: left; }
+  .orbit { flex: 0 0 23%; margin: 0 0 0 4%; }
+  .cover h1 { font-size: clamp(32px, 9vw, 44px); }
+  .cover h1 span { display: inline; }
+  .genre { font-size: 10px; letter-spacing: .09em; margin: 0 0 6px; }
+  .cover .pitch { margin-top: 10px; font-size: 13px; line-height: 1.35; }
+  #lobby .card { padding: 13px; }
+}

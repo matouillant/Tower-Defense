@@ -201,22 +201,28 @@ function renderLobby() {
     const saved = loadSession();
     render(
       el,
-      `<div class="logo"><img src="${ART.hero.url}" alt="" /><div><h1>Boulon <span>&amp;</span> le Dôme</h1><p>Tower defense coopératif</p></div></div>
-      <p class="pitch">Un stratège pose les tourelles, Boulon le mécano les répare. Boulon peut être joué par l'IA, et remplacé à tout moment par un ami.</p>
-      <div class="card">
+      `<div class="home-grid">
+        <header class="cover">
+          <div class="orbit" aria-hidden="true"><img src="${ART.hero.url}" alt="" /></div>
+          <div><p class="genre">Tower defense · Solo ou duo</p>
+          <h1>Boulon <span>&amp; le Dôme</span></h1>
+          <p class="pitch">Déploie tes tourelles et protège le Dôme. Boulon prend les réparations en charge, piloté par l’IA ou par un ami.</p></div>
+        </header>
+        <div class="console">
+        <div class="card">
         <label>Ton pseudo<input id="name" maxlength="20" value="${esc(saved?.name ?? '')}" placeholder="Joueur" /></label>
       </div>
       <div class="card">
         <b>Rejoindre une partie</b>
-        <div class="row"><input id="code" maxlength="5" placeholder="CODE" value="${esc(urlCode.toUpperCase())}" style="text-transform:uppercase" /><button class="primary" data-act="join">Rejoindre</button></div>
+        <div class="row"><input id="code" maxlength="5" aria-label="Code de la partie" placeholder="CODE" value="${esc(urlCode.toUpperCase())}" style="text-transform:uppercase" /><button class="primary" data-act="join">Rejoindre</button></div>
       </div>
       <div class="card">
         <b>Créer une partie</b>
-        <input id="seed" maxlength="40" placeholder="Seed de carte (optionnel)" />
-        <small>Laisse vide pour une carte aléatoire. La même seed redonne la même carte.</small>
-        <button class="primary" data-act="create">Créer</button>
+        <input id="seed" maxlength="40" aria-label="Graine de carte facultative" placeholder="Graine de carte (facultatif)" />
+        <small>Laisse vide pour une carte aléatoire ou réutilise une graine pour retrouver le même terrain.</small>
+        <button class="primary" data-act="create">Créer une partie →</button>
       </div>
-      ${online ? '' : '<p class="muted">Connexion au serveur…</p>'}${fsButton()}`,
+      ${online ? '' : '<p class="muted">Connexion au serveur…</p>'}${fsButton()}</div></div>`,
     );
     return;
   }
@@ -605,7 +611,7 @@ function renderGame() {
     $('hud'),
     `${pill('wave', '', `<span class="l">Vague </span><span class="s">V</span><b>${s.wave}</b>${s.mission ? `<span class="l">/${s.mission.waves}</span>` : ''}`)}
      ${pill(`threat ${(s.threat ?? 1) >= 2 ? 'hot' : (s.threat ?? 1) >= 1.3 ? 'warm' : ''}`, '<i>☠</i>', `<span class="l">Menace </span><b>×${(s.threat ?? 1).toFixed(1)}</b>`)}
-     ${pill('heart', '<i>♥</i>', `<b>${s.baseHp}</b>`)}${pill('scrap', bolt, `<b>${Math.floor(s.scrap)}</b>`)}
+     ${pill(s.baseHp <= s.stats.baseHpStart * 0.3 ? 'heart critical' : 'heart', '<i>♥</i>', `<b>${s.baseHp}</b><meter aria-label="Intégrité du Dôme" min="0" max="${s.stats.baseHpStart}" value="${s.baseHp}"></meter>`)}${pill('scrap', bolt, `<b>${Math.floor(s.scrap)}</b>`)}
      ${pill('hero', `<img src="${ART.hero.url}" alt="" />`, `<span class="l">${s.heroController === 'ai' ? 'IA · ' : ''}</span>${heroLine}`)}
      <span class="grow"></span>${canFullscreen ? `<button data-act="fullscreen" class="fs-btn ${isFullscreen() ? 'on' : ''}" title="${fsLabel()} (touche F)">⛶</button>` : ''}${role ? `<button data-act="pause" class="pause-btn ${lobby.paused ? 'on' : ''}" title="Pause (touche P ou Espace)">${lobby.paused ? '▶' : '❚❚'}</button>` : ''}<span class="speed">${speedBtns}</span>${speedCycle}`,
   );

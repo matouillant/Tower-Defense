@@ -290,16 +290,28 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
       c.moveTo(cx - dx * (tile * 0.5 - 1.5) - dy * h, cy - dy * (tile * 0.5 - 1.5) + dx * h);
       c.lineTo(cx - dx * (tile * 0.5 - 1.5) + dy * h, cy - dy * (tile * 0.5 - 1.5) - dx * h);
       c.stroke();
-      if (i % 2 === 0) {
-        // Chevron lumineux discret qui indique le sens de marche.
-        c.strokeStyle = hex(b.glow, 0.32);
-        c.lineWidth = 3;
-        c.beginPath();
-        c.moveTo(cx - dx * 5 - dy * 8, cy - dy * 5 + dx * 8);
-        c.lineTo(cx + dx * 4, cy + dy * 4);
-        c.lineTo(cx - dx * 5 + dy * 8, cy - dy * 5 - dx * 8);
-        c.stroke();
+      // Éclairage encastré et balises orientées dans le repère de la dalle.
+      c.save();
+      c.translate(cx, cy);
+      c.rotate(Math.atan2(dy, dx));
+      for (const side of [-1, 1]) {
+        c.fillStyle = '#101829';
+        c.fillRect(-10, side * h - 2, 20, 4);
+        c.fillStyle = hex(b.glow);
+        c.fillRect(-7, side * h - 1, 14, 2);
       }
+      if (i % 3 === 1) {
+        c.lineWidth = 3;
+        for (const x of [-5, 3]) {
+          c.strokeStyle = hex(b.glow, x < 0 ? 0.32 : 0.72);
+          c.beginPath();
+          c.moveTo(x - 4, -7);
+          c.lineTo(x + 2, 0);
+          c.lineTo(x - 4, 7);
+          c.stroke();
+        }
+      }
+      c.restore();
     }
   }
   // Gel ralentisseur sur les cases de boue.
@@ -358,17 +370,16 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
       c.lineTo(cx + Math.cos(a) * 17, cy + Math.sin(a) * 17);
       c.stroke();
     }
-    shadow(hex(col, 1), 10);
+    // Le signe + indique une construction possible, même sans distinguer la couleur.
+    shadow(hex(col, 0.85), 6);
     c.strokeStyle = hex(col);
-    c.lineWidth = 2;
-    circle(cx, cy, 9.5);
+    c.lineWidth = 3.5;
+    c.beginPath();
+    c.moveTo(cx - 6, cy);
+    c.lineTo(cx + 6, cy);
+    c.moveTo(cx, cy - 6);
+    c.lineTo(cx, cy + 6);
     c.stroke();
-    const core = c.createRadialGradient(cx, cy, 0, cx, cy, 5.5);
-    core.addColorStop(0, '#ffffff');
-    core.addColorStop(1, hex(col));
-    c.fillStyle = core;
-    circle(cx, cy, 4.5);
-    c.fill();
     noShadow();
     if (s.high) {
       c.strokeStyle = '#0d1220';
