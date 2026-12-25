@@ -23,9 +23,13 @@ Tower defense coopératif à 2 joueurs, jouable dans le navigateur (ordinateur e
 - **3 niveaux de difficulté** (Normal, Difficile par défaut, Cauchemar), choisis par le stratège dans le salon ou pour la partie suivante.
 - **Prime de fin de vague** croissante ; la partie se met en pause dès qu'on quitte l'onglet ou la fenêtre.
 - **Dépôt avancé** : bâtiment où le héros décharge ses ressources sans retourner à la base.
+- **Plein écran** : la carte occupe tout l'écran et l'interface se range autour du terrain, sans le recouvrir. Téléphone couché : informations à gauche, commandes à droite. Téléphone debout : la carte se dresse à la verticale (`client/src/flip.ts` échange les axes à l'affichage seulement). Le plein écran se lance avec la partie sur les écrans tactiles, sauf si le joueur l'a quitté avec le bouton.
+- **Accueil en un appui** : « Jouer » crée et lance une partie solo ; campagne, jeu à deux et talents sont dans des onglets.
+- **Cible prioritaire** : toucher un ennemi le désigne à toutes les tours qui peuvent l'atteindre ; le toucher encore annule.
+- **Meneurs** (dès la vague 4, sauf boss) : ils accélèrent les ennemis proches ; leur mort fait chanceler la troupe et rapporte trois fois la prime. Réglages : `LEADER` dans `enemies.ts`.
 - **Ennemis volants** (Guêpe dès la vague 4, Frelon dès la vague 9) : ils vont droit vers la base, ignorent la route et les pièges. Le Canon à plasma ne les touche qu'en voie Précision ou Rafale ; les autres tourelles les touchent.
 - **Prochaine vague annoncée** : icônes et nombres avant le lancement, détail d'un appui. **Contrats** une vague sur trois (hors boss) : vague durcie contre une prime, versée si le Dôme ne perd aucun PV. **Prime de lancement anticipé** : 0,8 ressource par seconde d'attente abandonnée.
-- **Unités animées** : pattes, chenilles, ailes, rotors et réacteurs, 8 images par cycle ; ombres au sol indépendantes de la rotation ; les ennemis se répartissent sur la largeur de la route.
+- **Unités animées** : pattes, chenilles, ailes, rotors et réacteurs, 8 images par cycle ; ombres au sol indépendantes de la rotation ; les ennemis se répartissent sur la largeur de la route. Vues de loin, elles sont dessinées un peu plus grandes que leur case.
 - **15 types d'ennemis** variés en vitesse, taille, blindage et attaque (essaim, artilleur qui s'arrête pour tirer, sapeur kamikaze, soigneur, blindé, golem…) et 3 boss.
 - **Menu de partie** : rejouer (nouvelle carte ou même carte), quitter vers l'accueil, plein écran (touche F).
 - **Code de partie** à 5 caractères : on rejoint avant le lancement, ou en cours de partie pour remplacer l'IA.

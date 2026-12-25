@@ -1,6 +1,8 @@
 import {
   BOSS_POOL,
   ENEMIES,
+  LEADER,
+  leaderCount,
   EnemyTypeId,
   WAVE_CONFIG,
   attackMultiplier,
@@ -53,6 +55,7 @@ export interface SpawnEntry {
   at: number;
   hpMult: number;
   haste?: number;
+  leader?: boolean;
 }
 
 const AI_PERIOD = 0.4;
@@ -144,6 +147,7 @@ export class Game {
       toSpawn: 0,
       bossesKilled: 0,
       won: false,
+      markedEnemy: null,
       nextWave: null,
       contract: null,
       perks,
@@ -277,7 +281,7 @@ export class Game {
     for (const e of this.plan) count.set(e.type, (count.get(e.type) ?? 0) + 1);
     // Boss d'abord, puis du plus coûteux au plus commun : les menaces se lisent en premier.
     const groups = [...count].map(([type, n]) => ({ type, n })).sort((a, b) => Number(!!ENEMIES[b.type].boss) - Number(!!ENEMIES[a.type].boss) || ENEMIES[b.type].cost - ENEMIES[a.type].cost);
-    s.nextWave = { wave, groups };
+    s.nextWave = { wave, groups, leaders: this.plan.filter((e) => e.leader).length };
     s.contract = null;
     if (offersContract(wave)) {
       const id = this.rng.pick(Object.keys(CONTRACTS) as ContractId[]);
@@ -373,6 +377,9 @@ export class Game {
       at: 1 + i * interval,
       hpMult,
     }));
+    // Meneurs : pris dans la première moitié de la vague, pour qu'ils aient une troupe à entraîner.
+    const eligible = queue.filter((e, i) => LEADER.types.includes(e.type) && i < Math.max(6, queue.length * 0.6));
+    for (const e of this.rng.shuffle(eligible).slice(0, leaderCount(wave))) e.leader = true;
     if (boss) {
       const n = wave / cfg.bossEvery;
       queue.push({
@@ -402,7 +409,7 @@ export class Game {
     const s = this.state;
     const def = ENEMIES[entry.type];
     const start = this.map.paths[entry.pathIdx][0];
-    const maxHp = Math.round(def.hp * entry.hpMult);
+    const maxHp = Math.round(def.hp * entry.hpMult * (entry.leader ? LEADER.hp : 1));
     const e: EnemyState = {
       id: this.nextId++,
       type: entry.type,
@@ -414,7 +421,7 @@ export class Game {
       maxHp,
       shield: Math.round(def.shield * entry.hpMult),
       attack: def.attack * attackMultiplier(Math.max(1, s.wave)),
-      bounty: Math.round(def.bounty * bountyMultiplier(Math.max(1, s.wave))),
+      bounty: Math.round(def.bounty * bountyMultiplier(Math.max(1, s.wave)) * (entry.leader ? LEADER.bounty : 1)),
       slowFor: 0,
       slowFactor: 0,
       dotFor: 0,
@@ -424,6 +431,7 @@ export class Game {
       halted: 0,
       dotSrc: 0,
       ...(entry.haste ? { haste: entry.haste } : {}),
+      ...(entry.leader ? { leader: true } : {}),
     };
     this.placeOnPath(e);
     s.enemies.push(e);
@@ -453,6 +461,7 @@ export class Game {
 
   private updateEnemies(dt: number) {
     const s = this.state;
+    const leaders = s.enemies.filter((e) => e.leader);
     const hero = s.hero;
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
@@ -467,7 +476,7 @@ export class Game {
       let blockedBy: TrapState | null = null;
       if (target) e.halted += dt;
       if (!target) {
-        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed * (e.haste ?? 1);
+        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed * (e.haste ?? 1) * (leaders.some((q) => q !== e && q.hp > 0 && dist(q.x, q.y, e.x, e.y) <= LEADER.radius) ? LEADER.haste : 1);
         if (!def.flies && this.mud.has(Math.round(e.y) * this.map.width + Math.round(e.x))) speed *= MAP_CONFIG.mudSlowFactor;
         if (e.slowFor > 0) {
           e.slowFor -= dt;
@@ -539,6 +548,7 @@ export class Game {
       }
     }
     s.enemies = s.enemies.filter((e) => e.hp > 0);
+    if (s.markedEnemy != null && !s.enemies.some((e) => e.id === s.markedEnemy)) s.markedEnemy = null;
   }
 
   // ------------------------------------------------------------------ pièges
@@ -678,6 +688,17 @@ export class Game {
     const dropped = e.bounty - direct;
     if (dropped > 0) s.pickups.push({ id: this.nextId++, x: e.x, y: e.y, value: dropped, ttl: G.pickupTtl });
     this.emit({ t: 'death', x: e.x, y: e.y, boss });
+    if (e.leader) {
+      // Le meneur tombe : sa troupe chancelle.
+      this.emit({ t: 'leader', x: e.x, y: e.y, radius: LEADER.radius });
+      for (const o of s.enemies) {
+        if (o === e || o.hp <= 0 || dist(o.x, o.y, e.x, e.y) > LEADER.radius) continue;
+        if (o.slowFor <= 0 || LEADER.stagger >= o.slowFactor) {
+          o.slowFactor = LEADER.stagger;
+          o.slowFor = Math.max(o.slowFor, LEADER.staggerFor);
+        }
+      }
+    }
     if (src !== 'boom' && s.modules.includes('boom') && this.rng.chance(0.15)) {
       this.emit({ t: 'combo', x: e.x, y: e.y, radius: 1.5, label: 'Réaction' });
       for (const other of s.enemies) {
@@ -725,7 +746,8 @@ export class Game {
         if (e.hp <= 0 || (!stats.hitsAir && ENEMIES[e.type].flies)) continue;
         if (!inShape(stats, t.facing, t.x, t.y, e.x, e.y)) continue;
         const v =
-          t.targeting === 'first' ? e.d - this.routeLength(e)
+          e.id === s.markedEnemy ? Infinity
+          : t.targeting === 'first' ? e.d - this.routeLength(e)
           : t.targeting === 'strong' ? e.hp + e.shield
           : t.targeting === 'weak' ? -(e.hp + e.shield)
           : ENEMIES[e.type].speed * 1000 + e.d;
@@ -1444,6 +1466,10 @@ export class Game {
         // Prime de lancement anticipé (dès la deuxième vague) : moins de préparation, plus de ressources.
         if (s.wave > 0) s.scrap += earlyLaunchBonus(s.phaseTimer);
         s.phaseTimer = 0;
+        return null;
+      case 'mark':
+        if (cmd.enemyId !== null && !s.enemies.some((e) => e.id === cmd.enemyId)) return 'Cible introuvable.';
+        s.markedEnemy = cmd.enemyId;
         return null;
       case 'contract':
         if (s.phase === 'wave' || !s.contract) return 'Aucun contrat proposé.';

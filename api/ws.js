@@ -4342,6 +4342,23 @@ var ENEMIES = {
   reine: { id: "reine", name: "Reine de l\u2019essaim", desc: "Boss : bouclier, et fait na\xEEtre des coureurs.", hp: 1100, shield: 300, speed: 0.6, attack: 15, attackRange: 2, attackCooldown: 1.5, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, spawns: "runner", spawnEvery: 2.5, size: 1.8 },
   sentinelle: { id: "sentinelle", name: "Sentinelle", desc: "Boss : armur\xE9e, canon \xE0 tr\xE8s longue port\xE9e, s\u2019arr\xEAte pour tirer.", hp: 1300, shield: 0, speed: 0.4, attack: 26, attackRange: 5.2, attackCooldown: 2.4, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, armor: 6, halts: true, size: 1.85 }
 };
+var LEADER = {
+  fromWave: 4,
+  /** Un meneur de plus toutes les `perWaves` vagues, jusqu'à `max`. */
+  perWaves: 8,
+  max: 3,
+  types: ["grunt", "runner", "brute", "bouclier", "blinde"],
+  hp: 3,
+  bounty: 3,
+  size: 1.22,
+  radius: 2.4,
+  /** Accélération des ennemis proches. */
+  haste: 1.35,
+  /** À sa mort, les ennemis proches sont ralentis d'autant, pendant ce temps. */
+  stagger: 0.6,
+  staggerFor: 2
+};
+var leaderCount = (wave) => wave < LEADER.fromWave || wave % WAVE_CONFIG.bossEvery === 0 ? 0 : Math.min(LEADER.max, 1 + Math.floor((wave - LEADER.fromWave) / LEADER.perWaves));
 var BOSS_POOL = ["colosse", "reine", "sentinelle"];
 var WAVE_CONFIG = {
   /** Un boss toutes les X vagues. */
@@ -4871,6 +4888,7 @@ var Game = class _Game {
       toSpawn: 0,
       bossesKilled: 0,
       won: false,
+      markedEnemy: null,
       nextWave: null,
       contract: null,
       perks,
@@ -4999,7 +5017,7 @@ var Game = class _Game {
     const count = /* @__PURE__ */ new Map();
     for (const e of this.plan) count.set(e.type, (count.get(e.type) ?? 0) + 1);
     const groups = [...count].map(([type, n]) => ({ type, n })).sort((a, b) => Number(!!ENEMIES[b.type].boss) - Number(!!ENEMIES[a.type].boss) || ENEMIES[b.type].cost - ENEMIES[a.type].cost);
-    s.nextWave = { wave, groups };
+    s.nextWave = { wave, groups, leaders: this.plan.filter((e) => e.leader).length };
     s.contract = null;
     if (offersContract(wave)) {
       const id = this.rng.pick(Object.keys(CONTRACTS));
@@ -5089,6 +5107,8 @@ var Game = class _Game {
       at: 1 + i * interval,
       hpMult
     }));
+    const eligible = queue.filter((e, i) => LEADER.types.includes(e.type) && i < Math.max(6, queue.length * 0.6));
+    for (const e of this.rng.shuffle(eligible).slice(0, leaderCount(wave))) e.leader = true;
     if (boss) {
       const n = wave / cfg.bossEvery;
       queue.push({
@@ -5116,7 +5136,7 @@ var Game = class _Game {
     const s = this.state;
     const def = ENEMIES[entry.type];
     const start = this.map.paths[entry.pathIdx][0];
-    const maxHp = Math.round(def.hp * entry.hpMult);
+    const maxHp = Math.round(def.hp * entry.hpMult * (entry.leader ? LEADER.hp : 1));
     const e = {
       id: this.nextId++,
       type: entry.type,
@@ -5128,7 +5148,7 @@ var Game = class _Game {
       maxHp,
       shield: Math.round(def.shield * entry.hpMult),
       attack: def.attack * attackMultiplier(Math.max(1, s.wave)),
-      bounty: Math.round(def.bounty * bountyMultiplier(Math.max(1, s.wave))),
+      bounty: Math.round(def.bounty * bountyMultiplier(Math.max(1, s.wave)) * (entry.leader ? LEADER.bounty : 1)),
       slowFor: 0,
       slowFactor: 0,
       dotFor: 0,
@@ -5137,7 +5157,8 @@ var Game = class _Game {
       spawnCd: def.spawnEvery ?? def.heals?.every ?? 0,
       halted: 0,
       dotSrc: 0,
-      ...entry.haste ? { haste: entry.haste } : {}
+      ...entry.haste ? { haste: entry.haste } : {},
+      ...entry.leader ? { leader: true } : {}
     };
     this.placeOnPath(e);
     s.enemies.push(e);
@@ -5163,6 +5184,7 @@ var Game = class _Game {
   // ------------------------------------------------------------------ ennemis
   updateEnemies(dt) {
     const s = this.state;
+    const leaders = s.enemies.filter((e) => e.leader);
     const hero = s.hero;
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
@@ -5176,7 +5198,7 @@ var Game = class _Game {
       let blockedBy = null;
       if (target) e.halted += dt;
       if (!target) {
-        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed * (e.haste ?? 1);
+        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed * (e.haste ?? 1) * (leaders.some((q) => q !== e && q.hp > 0 && dist(q.x, q.y, e.x, e.y) <= LEADER.radius) ? LEADER.haste : 1);
         if (!def.flies && this.mud.has(Math.round(e.y) * this.map.width + Math.round(e.x))) speed *= MAP_CONFIG.mudSlowFactor;
         if (e.slowFor > 0) {
           e.slowFor -= dt;
@@ -5242,6 +5264,7 @@ var Game = class _Game {
       }
     }
     s.enemies = s.enemies.filter((e) => e.hp > 0);
+    if (s.markedEnemy != null && !s.enemies.some((e) => e.id === s.markedEnemy)) s.markedEnemy = null;
   }
   // ------------------------------------------------------------------ pièges
   /** Position (index le long de chaque chemin) des cases piégées, calculée à la demande. */
@@ -5372,6 +5395,16 @@ var Game = class _Game {
     const dropped = e.bounty - direct;
     if (dropped > 0) s.pickups.push({ id: this.nextId++, x: e.x, y: e.y, value: dropped, ttl: GAME_CONFIG.pickupTtl });
     this.emit({ t: "death", x: e.x, y: e.y, boss });
+    if (e.leader) {
+      this.emit({ t: "leader", x: e.x, y: e.y, radius: LEADER.radius });
+      for (const o of s.enemies) {
+        if (o === e || o.hp <= 0 || dist(o.x, o.y, e.x, e.y) > LEADER.radius) continue;
+        if (o.slowFor <= 0 || LEADER.stagger >= o.slowFactor) {
+          o.slowFactor = LEADER.stagger;
+          o.slowFor = Math.max(o.slowFor, LEADER.staggerFor);
+        }
+      }
+    }
     if (src !== "boom" && s.modules.includes("boom") && this.rng.chance(0.15)) {
       this.emit({ t: "combo", x: e.x, y: e.y, radius: 1.5, label: "R\xE9action" });
       for (const other of s.enemies) {
@@ -5414,7 +5447,7 @@ var Game = class _Game {
       for (const e of s.enemies) {
         if (e.hp <= 0 || !stats.hitsAir && ENEMIES[e.type].flies) continue;
         if (!inShape(stats, t.facing, t.x, t.y, e.x, e.y)) continue;
-        const v = t.targeting === "first" ? e.d - this.routeLength(e) : t.targeting === "strong" ? e.hp + e.shield : t.targeting === "weak" ? -(e.hp + e.shield) : ENEMIES[e.type].speed * 1e3 + e.d;
+        const v = e.id === s.markedEnemy ? Infinity : t.targeting === "first" ? e.d - this.routeLength(e) : t.targeting === "strong" ? e.hp + e.shield : t.targeting === "weak" ? -(e.hp + e.shield) : ENEMIES[e.type].speed * 1e3 + e.d;
         if (v > score) {
           score = v;
           target = e;
@@ -6114,6 +6147,10 @@ var Game = class _Game {
         if (s.phase === "wave") return "La vague est en cours.";
         if (s.wave > 0) s.scrap += earlyLaunchBonus(s.phaseTimer);
         s.phaseTimer = 0;
+        return null;
+      case "mark":
+        if (cmd.enemyId !== null && !s.enemies.some((e) => e.id === cmd.enemyId)) return "Cible introuvable.";
+        s.markedEnemy = cmd.enemyId;
         return null;
       case "contract":
         if (s.phase === "wave" || !s.contract) return "Aucun contrat propos\xE9.";

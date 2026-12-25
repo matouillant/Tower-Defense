@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  Game, generateMap, TOWERS, ENEMIES, BOSS_POOL, GAME_CONFIG, WAVE_CONFIG, availableUpgrades, towerMaxHp, repairCost,
+  Game, generateMap, TOWERS, ENEMIES, LEADER, leaderCount, BOSS_POOL, GAME_CONFIG, WAVE_CONFIG, availableUpgrades, towerMaxHp, repairCost,
   hpMultiplier, isBossWave, dist, inShape, onBeam, heroStats, towerPrice, MISSIONS, missionStars, waveEndBonus, decideHeroTask, TowerTypeId, reviveCost, baseTowerStats, effectiveTowerStats, EnemyTypeId,
 } from '../src/index';
 
@@ -776,5 +776,68 @@ describe('volants, aperçu de vague et contrats', () => {
       for (let i = 0; i < 200; i++) g.step(DT);
     }
     expect(copy.state.enemies).toEqual(game.state.enemies);
+  });
+});
+
+describe('meneur et cible prioritaire', () => {
+  type Inner = { spawn: (e: object, at?: { d: number }) => void; spawnQueue: unknown[]; damageEnemy: (e: object, n: number, p: boolean) => void };
+  const arena = () => {
+    const game = new Game(generateMap(3), 'normal');
+    game.apply('strategist', { c: 'ready' });
+    game.step(DT);
+    (game as unknown as Inner).spawnQueue = [];
+    game.state.enemies = [];
+    const add = (type: EnemyTypeId, d: number, extra = {}) => {
+      (game as unknown as Inner).spawn({ type, pathIdx: 0, at: 0, hpMult: 50, ...extra }, { d });
+      return game.state.enemies[game.state.enemies.length - 1];
+    };
+    return { game, add };
+  };
+
+  it('le meneur accélère les ennemis proches, et eux seuls', () => {
+    const { game, add } = arena();
+    add('grunt', 5, { leader: true });
+    const close = add('grunt', 4);
+    const far = add('grunt', 0);
+    const [a, b] = [close.d, far.d];
+    game.step(DT);
+    expect((close.d - a) / (far.d - b)).toBeCloseTo(LEADER.haste, 5);
+  });
+
+  it('sa mort ralentit sa troupe et rapporte plus', () => {
+    const { game, add } = arena();
+    const boss = add('grunt', 5, { leader: true });
+    const close = add('grunt', 4);
+    expect(boss.bounty).toBe(Math.round(ENEMIES.grunt.bounty * LEADER.bounty));
+    (game as unknown as Inner).damageEnemy(boss, 1e9, true);
+    expect(close.slowFactor).toBe(LEADER.stagger);
+    expect(close.slowFor).toBeCloseTo(LEADER.staggerFor);
+    expect(game.drainEvents().some((e) => e.t === 'leader')).toBe(true);
+  });
+
+  it('les tours visent la cible désignée tant qu’elle est à portée, puis l’oublient', () => {
+    const { game, add } = arena();
+    game.state.scrap = 9999;
+    const p = game.map.paths[0];
+    const slot = game.map.slots.find((sl) => p.filter((q) => dist(q.x, q.y, sl.x, sl.y) < 3).length >= 4)!;
+    game.apply('strategist', { c: 'build', slotId: slot.id, type: 'canon' });
+    const near = p.map((q, i) => ({ i, d: dist(q.x, q.y, slot.x, slot.y) })).filter((q) => q.d < 2.8).map((q) => q.i);
+    const front = add('grunt', near[near.length - 1] - 0.2);
+    const back = add('grunt', near[0] + 0.2);
+    expect(game.apply('strategist', { c: 'mark', enemyId: 123456 })).not.toBeNull();
+    expect(game.apply('strategist', { c: 'mark', enemyId: back.id })).toBeNull();
+    for (let i = 0; i < 25; i++) game.step(DT);
+    expect(back.hp).toBeLessThan(back.maxHp);
+    expect(front.hp).toBe(front.maxHp);
+    (game as unknown as Inner).damageEnemy(back, 1e9, true);
+    game.step(DT);
+    expect(game.state.markedEnemy).toBeNull();
+  });
+
+  it('les meneurs sont annoncés dès la vague prévue, jamais avec un boss', () => {
+    expect([1, 3, 4, 10, 12, 30, 99].map(leaderCount)).toEqual([0, 0, 1, 0, 2, 0, 3]);
+    const game = new Game(generateMap(5), 'normal');
+    (game as unknown as { planWave: (w: number) => void }).planWave(6);
+    expect(game.state.nextWave!.leaders).toBe(1);
   });
 });

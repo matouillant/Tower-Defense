@@ -1,12 +1,13 @@
 import Phaser from 'phaser';
-import { SKILLS, synergyLinks, ABILITIES, AbilityId, ENEMIES, EnemyTypeId, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
+import { SKILLS, synergyLinks, ABILITIES, AbilityId, ENEMIES, EnemyTypeId, LEADER, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
 import { ART, FRAMES, FRAME_SIZE, HEADLESS_TOWERS, SHEETS, tierKey } from './art';
 import { TERRAIN_PAD, bakeTerrain, biomeOf } from './terrain';
 import { Effects } from './effects';
+import { flipEvent, flipMap, flipState } from './flip';
 
 export const TILE = 48;
-/** Taille minimale d'une case à l'écran, en pixels CSS, pour rester confortable au doigt. */
-const MIN_TILE = 34;
+/** En dessous de cette taille de case (pixels CSS), la vue d'ensemble n'est plus jouable : on démarre zoomé. */
+const MIN_TILE = 17;
 /** Densité d'écran prise en compte (plafonnée pour les performances) : l'image reste nette sur téléphone. */
 const DPR = Math.min(2.5, window.devicePixelRatio || 1);
 
@@ -16,6 +17,7 @@ export type Tap =
   | { kind: 'deposit'; id: number }
   | { kind: 'prospect'; id: number }
   | { kind: 'trap'; id: number }
+  | { kind: 'enemy'; id: number }
   | { kind: 'path'; x: number; y: number }
   | { kind: 'ground'; x: number; y: number };
 
@@ -72,11 +74,24 @@ const laneOf = (e: { id: number; type: EnemyTypeId }) => {
   return k * (d.flies ? 0.45 : Math.max(0, 0.36 - d.size * 0.17));
 };
 
+/** Marges de l'écran occupées par l'interface, en pixels CSS. */
+export interface Insets { l: number; t: number; r: number; b: number }
+const NO_INSETS: Insets = { l: 0, t: 0, r: 0, b: 0 };
+
 /** Centre d'une case, en unités du monde. Les coordonnées de la simulation sont en cases. */
 const px = (v: number) => (v + 0.5) * TILE;
 
 export class GameScene extends Phaser.Scene {
+  /** Carte affichée : celle de la simulation, ou sa version dressée (axes échangés) sur un écran en hauteur. */
   private map!: GameMap;
+  private source!: GameMap;
+  private flipped = false;
+  private lastRaw: GameState | null = null;
+  /** Place prise par l'interface : la carte se cadre dans ce qui reste, et rien ne la recouvre. */
+  private insets: Insets = NO_INSETS;
+  /** Place prise en plus par un panneau ouvert ; `coverNow` suit en douceur et autorise la carte à se décaler d'autant. */
+  private cover: Insets = NO_INSETS;
+  private coverNow: Insets = NO_INSETS;
   /** État affiché un peu en retard, entre deux états reçus : le mouvement reste fluide même si le réseau hoquette. */
   private prev: GameState | null = null;
   /** Dernier état reçu (pour interpréter les appuis). */
@@ -85,6 +100,8 @@ export class GameScene extends Phaser.Scene {
   private gap = 100;
   /** Déplacement de caméra en douceur (sélection d'une tour sur téléphone). */
   private camTarget: { x: number; y: number } | null = null;
+  private camUntil = 0;
+  private lastCam = 0;
   private ready = false;
   private ui: Phaser.GameObjects.Graphics | null = null;
   /** Calque sous les tourelles : socles colorés et anneaux de niveau. */
@@ -118,7 +135,10 @@ export class GameScene extends Phaser.Scene {
   selectedTower: number | null = null;
   selectedSlot: number | null = null;
   /** Case du chemin ou piège sélectionné. */
-  selectedCell: { x: number; y: number } | null = null;
+  private cell: { x: number; y: number } | null = null;
+  set selectedCell(c: { x: number; y: number } | null) {
+    this.cell = c && (this.flipped ? { x: c.y, y: c.x } : { x: c.x, y: c.y });
+  }
   /** Aperçu de portée (en cases) d'une tour qu'on envisage de poser sur l'emplacement sélectionné. */
   previewType: TowerTypeId | null = null;
   /** Compétence de zone armée : le prochain appui sur la carte la lance. */
@@ -126,6 +146,10 @@ export class GameScene extends Phaser.Scene {
   /** La caméra suit le héros (pour le joueur qui le contrôle), sauf juste après un glissement. */
   follow = false;
   private zoom = 1;
+  /** Vue de loin, les unités sont dessinées un peu plus grandes que leur case pour rester lisibles. */
+  private get unitScale() {
+    return Phaser.Math.Clamp(1 + (31 - (this.zoom * TILE) / DPR) * 0.032, 1, 1.35);
+  }
   private terrain: Phaser.GameObjects.Image | null = null;
   private terrainHi = false;
   private cx = 0;
@@ -156,10 +180,37 @@ export class GameScene extends Phaser.Scene {
   }
 
   setMap(map: GameMap) {
-    this.map = map;
+    this.source = map;
+    this.lastRaw = null;
+    this.orient();
     this.prev = this.cur = null;
     this.buffer = [];
     if (this.ready) this.drawStatic();
+  }
+
+  /** Choisit le sens de la carte selon l'écran. Renvoie vrai si le sens a changé. */
+  private orient(): boolean {
+    const g = this.scale?.gameSize;
+    const flip = g ? g.height > g.width : window.innerHeight > window.innerWidth;
+    const changed = flip !== this.flipped || !this.map;
+    this.flipped = flip;
+    this.map = flip ? flipMap(this.source) : this.source;
+    return changed;
+  }
+
+  /** L'écran a changé de taille ou de sens : on redresse la carte si besoin, sans perdre la partie affichée. */
+  private onResize() {
+    if (this.source && this.ready && this.orient()) {
+      const raw = this.lastRaw;
+      const cell = this.cell;
+      this.buffer = [];
+      this.prev = this.cur = null;
+      this.fx = [];
+      this.enemyHeading.clear();
+      this.cell = cell && { x: cell.y, y: cell.x };
+      this.drawStatic();
+      if (raw) this.pushState(raw, []);
+    } else this.layout();
   }
 
   create() {
@@ -171,7 +222,7 @@ export class GameScene extends Phaser.Scene {
     if (this.map) this.drawStatic();
     this.setupGestures();
     this.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => this.zoomBy(dy > 0 ? 0.9 : 1.1));
-    this.scale.on('resize', () => this.layout());
+    this.scale.on('resize', () => this.onResize());
     this.layout(true);
   }
 
@@ -260,7 +311,9 @@ export class GameScene extends Phaser.Scene {
       const w = this.cameras.main.getWorldPoint(p.x, p.y);
       const x = w.x / TILE - 0.5;
       const y = w.y / TILE - 0.5;
-      this.onTap(this.resolveTap(x, y), x, y);
+      const hit = this.resolveTap(x, y);
+      if (this.flipped) this.onTap(hit.kind === 'path' || hit.kind === 'ground' ? { ...hit, x: hit.y, y: hit.x } : hit, y, x);
+      else this.onTap(hit, x, y);
     };
     canvas.addEventListener('pointerup', (e) => end(e, false));
     canvas.addEventListener('pointercancel', (e) => end(e, true));
@@ -278,27 +331,33 @@ export class GameScene extends Phaser.Scene {
   private get worldH() {
     return (this.map?.height ?? 1) * TILE;
   }
-  private fitZoom() {
+  /** Partie de l'écran laissée libre par l'interface, en pixels du canvas. */
+  private free() {
     const { width, height } = this.scale.gameSize;
-    return Math.min(width / this.worldW, height / this.worldH);
+    const { l, t, r, b } = this.insets;
+    return { x: l * DPR, y: t * DPR, w: Math.max(80, width - (l + r) * DPR), h: Math.max(80, height - (t + b) * DPR) };
   }
-  /** Zoom par défaut : toute la carte si elle reste lisible, sinon des cases assez grandes pour le doigt. */
+  setInsets(next: Insets) {
+    const o = this.insets;
+    if (Math.abs(o.l - next.l) + Math.abs(o.t - next.t) + Math.abs(o.r - next.r) + Math.abs(o.b - next.b) < 1) return;
+    this.insets = next;
+    this.layout();
+  }
+  /** Place prise par un panneau, en plus de l'interface (null : aucun panneau). */
+  setCover(c: Insets | null) {
+    this.cover = c ?? NO_INSETS;
+  }
+  private fitZoom() {
+    const f = this.free();
+    return Math.min(f.w / this.worldW, f.h / this.worldH);
+  }
+  /** Zoom par défaut : tout le champ de bataille. Sur un écran vraiment petit, des cases assez grandes pour le doigt. */
   private defaultZoom() {
-    const fit = this.fitZoom();
-    const min = (MIN_TILE * DPR) / TILE;
-    if (fit >= min) return fit;
-    // Petit écran : on remplit la hauteur ou la largeur, et on fait glisser dans l'autre sens.
-    const { width, height } = this.scale.gameSize;
-    const cover = Math.max(width / this.worldW, height / this.worldH);
-    return Math.min(DPR, Math.max(min, cover));
+    return Math.max(this.fitZoom(), (MIN_TILE * DPR) / TILE);
   }
   /** Vrai quand la carte dépasse de l'écran : on peut alors la faire glisser. */
   canPan() {
     return this.zoom > this.fitZoom() * 1.01;
-  }
-  /** Vrai quand on est en vue d'ensemble alors qu'un zoom plus confortable existe. */
-  zoomedOut() {
-    return !this.canPan() && this.defaultZoom() > this.fitZoom() * 1.01;
   }
   private layout(reset = false) {
     if (!this.map || !this.ready) return;
@@ -311,15 +370,27 @@ export class GameScene extends Phaser.Scene {
     this.zoom = Phaser.Math.Clamp(this.zoom, this.fitZoom(), Math.max(1.8 * DPR, this.fitZoom()));
     this.applyCamera();
   }
+  /** (cx, cy) : point de la carte placé au centre de la zone libre. */
   private applyCamera() {
     const cam = this.cameras.main;
     const { width, height } = this.scale.gameSize;
-    const hw = width / this.zoom / 2;
-    const hh = height / this.zoom / 2;
-    this.cx = this.worldW <= hw * 2 ? this.worldW / 2 : Phaser.Math.Clamp(this.cx, hw, this.worldW - hw);
-    this.cy = this.worldH <= hh * 2 ? this.worldH / 2 : Phaser.Math.Clamp(this.cy, hh, this.worldH - hh);
+    const f = this.free();
+    const c = this.coverNow;
+    const k = DPR / this.zoom;
+    const clamp = (v: number, world: number, half: number, before: number, after: number) => {
+      const lo = Math.min(half, world / 2);
+      return Phaser.Math.Clamp(v, lo - before * k, world - lo + after * k);
+    };
+    this.cx = clamp(this.cx, this.worldW, f.w / this.zoom / 2, c.l, c.r);
+    this.cy = clamp(this.cy, this.worldH, f.h / this.zoom / 2, c.t, c.b);
     cam.setZoom(this.zoom);
-    cam.centerOn(this.cx, this.cy);
+    cam.centerOn(this.cx + (width / 2 - f.x - f.w / 2) / this.zoom, this.cy + (height / 2 - f.y - f.h / 2) / this.zoom);
+  }
+  /** Position à l'écran (pixels CSS) du centre d'une case de la simulation. */
+  screenOf(x: number, y: number) {
+    if (this.flipped) [x, y] = [y, x];
+    const v = this.cameras.main.worldView;
+    return { x: ((px(x) - v.x) * this.zoom) / DPR, y: ((px(y) - v.y) * this.zoom) / DPR };
   }
   private zoomBy(factor: number) {
     this.zoom *= factor;
@@ -327,42 +398,77 @@ export class GameScene extends Phaser.Scene {
     this.lastDrag = performance.now();
     this.layout();
   }
-  /** Bascule entre la vue d'ensemble et le zoom de jeu. */
+  /** Bascule entre tout le champ de bataille et une vue rapprochée. */
   toggleOverview() {
     const fit = this.fitZoom();
-    this.zoom = this.zoom > fit * 1.05 ? fit : Math.max(this.defaultZoom(), fit * 1.8);
-    this.userZoomed = true;
+    const wide = this.zoom > fit * 1.05;
+    this.zoom = wide ? fit : fit * 1.8;
+    this.userZoomed = !wide;
     this.layout();
   }
-  /**
-   * Amène une case dans la partie de l'écran qui n'est pas couverte par un panneau.
-   * biasX / biasY : décalage en part de l'écran (ex. biasY = 0.2 place la case dans le haut).
-   */
-  focusOn(x: number, y: number, biasX = 0, biasY = 0) {
-    if (!this.canPan()) return;
-    const { width, height } = this.scale.gameSize;
-    this.camTarget = { x: px(x) + (width * biasX) / this.zoom, y: px(y) + (height * biasY) / this.zoom };
+  /** Décale la carte juste assez pour qu'une case ne soit pas cachée par le panneau ouvert. */
+  focusOn(x: number, y: number) {
+    if (this.flipped) [x, y] = [y, x];
+    const f = this.free();
+    const c = this.cover;
+    const m = TILE * 1.6;
+    // Demi-étendue visible autour du centre de la zone libre, une fois le panneau retiré.
+    const left = this.cx - f.w / 2 / this.zoom + (c.l * DPR) / this.zoom + m;
+    const right = this.cx + f.w / 2 / this.zoom - (c.r * DPR) / this.zoom - m;
+    const top = this.cy - f.h / 2 / this.zoom + (c.t * DPR) / this.zoom + m;
+    const bottom = this.cy + f.h / 2 / this.zoom - (c.b * DPR) / this.zoom - m;
+    const wx = px(x), wy = px(y);
+    const dx = wx < left ? wx - left : wx > right ? wx - right : 0;
+    const dy = wy < top ? wy - top : wy > bottom ? wy - bottom : 0;
+    if (!dx && !dy) return;
+    this.camTarget = { x: this.cx + dx, y: this.cy + dy };
+    this.camUntil = performance.now() + 1200;
     this.lastDrag = performance.now();
   }
 
+  /** Ce que le doigt visait : l'élément le plus proche, avec une tolérance d'autant plus large que la carte est vue de loin. */
   private resolveTap(x: number, y: number): Tap {
     const s = this.cur!;
-    const near = <T extends { x: number; y: number }>(list: T[], r: number) =>
-      list.find((o) => Math.abs(o.x - x) <= r && Math.abs(o.y - y) <= r);
-    const tower = near(s.towers, 0.5);
-    if (tower) return { kind: 'tower', id: tower.id };
-    const slot = near(this.map.slots, 0.5);
-    if (slot) return { kind: 'slot', id: slot.id };
-    const dep = near(this.map.deposits, 0.5);
-    if (dep) return { kind: 'deposit', id: dep.id };
-    const zone = near(this.map.prospectZones, 0.5);
-    if (zone) return { kind: 'prospect', id: zone.id };
-    const trap = near(s.traps ?? [], 0.5);
-    if (trap) return { kind: 'trap', id: trap.id };
+    const tileCss = (this.zoom * TILE) / DPR;
+    const reach = Phaser.Math.Clamp(24 / tileCss, 0.55, 0.95);
+    let best: Tap | null = null;
+    let bd = reach;
+    const consider = (list: { x: number; y: number }[], bonus: number, make: (i: number) => Tap) =>
+      list.forEach((o, i) => {
+        const d = Math.hypot(o.x - x, o.y - y) - bonus;
+        if (d < bd) {
+          bd = d;
+          best = make(i);
+        }
+      });
     const cx = Math.round(x);
     const cy = Math.round(y);
-    if (cx >= 0 && cy >= 0 && cx < this.map.width && cy < this.map.height && this.map.terrain[cy * this.map.width + cx] === 'path') return { kind: 'path', x: cx, y: cy };
-    return { kind: 'ground', x: cx, y: cy };
+    if (cx >= 0 && cy >= 0 && cx < this.map.width && cy < this.map.height && this.map.terrain[cy * this.map.width + cx] === 'path') {
+      best = { kind: 'path', x: cx, y: cy };
+      bd = Math.min(reach, Math.hypot(cx - x, cy - y));
+    }
+    consider(this.map.slots, 0.1, (i) => ({ kind: 'slot', id: this.map.slots[i].id }));
+    consider(this.map.deposits, 0.1, (i) => ({ kind: 'deposit', id: this.map.deposits[i].id }));
+    consider(this.map.prospectZones, 0.1, (i) => ({ kind: 'prospect', id: this.map.prospectZones[i].id }));
+    consider(s.traps ?? [], 0.12, (i) => ({ kind: 'trap', id: s.traps[i].id }));
+    // Une tour l'emporte sur son emplacement ; en vague, un ennemi l'emporte sur la route qu'il occupe.
+    consider(s.towers, 0.15, (i) => ({ kind: 'tower', id: s.towers[i].id }));
+    // Ils bougent : tolérance plus large, surtout pour un meneur ou un boss, qu'on cherche à désigner.
+    let ed = reach + 0.35;
+    let foe: Tap | null = null;
+    for (const e of s.enemies) {
+      const seen = this.enemies.get(e.id);
+      const ex = seen ? seen.x / TILE - 0.5 : e.x;
+      const ey = seen ? seen.y / TILE - 0.5 : e.y;
+      const d = Math.hypot(ex - x, ey - y) - (e.leader || ENEMIES[e.type].boss ? 0.45 : 0);
+      if (d < ed) {
+        ed = d;
+        foe = { kind: 'enemy', id: e.id };
+      }
+    }
+    const solid = best as Tap | null;
+    if (foe && (!solid || solid.kind === 'path' || solid.kind === 'trap' || ed < bd - 0.1)) return foe;
+    return best ?? { kind: 'ground', x: cx, y: cy };
   }
 
   // ------------------------------------------------------------------ décor
@@ -421,6 +527,11 @@ export class GameScene extends Phaser.Scene {
   // ------------------------------------------------------------------ états et effets
 
   pushState(state: GameState, events: GameEvent[]) {
+    this.lastRaw = state;
+    if (this.flipped) {
+      state = flipState(state);
+      events = events.map(flipEvent);
+    }
     const now = performance.now();
     const last = this.buffer[this.buffer.length - 1];
     if (last) this.gap = this.gap * 0.85 + Math.min(300, Math.max(30, now - last.at)) * 0.15;
@@ -549,6 +660,11 @@ export class GameScene extends Phaser.Scene {
         this.fx.push({ kind: 'burst', x1: e.x, y1: e.y, x2: 0, y2: 0, r: e.boss ? 2 : 0.7, color: e.boss ? 0xffd84a : 0xffffff, life, max: life, seed: (e.x * 31 + e.y * 17) % 7 });
         this.effects?.death(px(e.x), px(e.y), e.boss ? 0xffd84a : 0xc4cee8, e.boss);
         if (e.boss) this.effects?.shake(0.012, 450);
+      } else if (e.t === 'leader') {
+        ring(e.x, e.y, e.radius, 0xffd84a, 0.6);
+        this.effects?.sparkle(px(e.x), px(e.y), 0xffd84a, 18);
+        this.effects?.number(px(e.x), px(e.y) - TILE * 0.7, 'Meneur abattu', '#ffd84a', true);
+        this.effects?.shake(0.004, 180);
       } else if (e.t === 'ability') {
         if (e.id === 'foudre') {
           this.effects?.explosion(px(e.x), px(e.y), e.radius * TILE, 0xfff36b);
@@ -728,6 +844,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private bar(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, frac: number, color: number) {
+    h *= this.unitScale;
     g.fillStyle(INK).fillRoundedRect(x - w / 2 - 2, y - 2, w + 4, h + 4, (h + 4) / 2);
     const fw = Math.max(0, Math.min(1, frac)) * w;
     if (fw > 1) g.fillStyle(color).fillRoundedRect(x - w / 2, y, Math.max(h, fw), h, h / 2);
@@ -780,10 +897,20 @@ export class GameScene extends Phaser.Scene {
     this.shadows?.clear();
     f.clear();
     this.drawDome(s, t);
+    // Le panneau s'ouvre ou se ferme : la marge de décalage suit en douceur, et ramène la carte à sa place à la fermeture.
+    // Temps réel : le recadrage dure autant sur un téléphone lent que sur un rapide.
+    const camDt = Math.min(0.2, (performance.now() - this.lastCam) / 1000);
+    this.lastCam = performance.now();
+    const cv = this.cover, cn = this.coverNow;
+    if (Math.abs(cv.l - cn.l) + Math.abs(cv.t - cn.t) + Math.abs(cv.r - cn.r) + Math.abs(cv.b - cn.b) > 0.5) {
+      const q = Math.min(1, camDt * 14);
+      this.coverNow = { l: cn.l + (cv.l - cn.l) * q, t: cn.t + (cv.t - cn.t) * q, r: cn.r + (cv.r - cn.r) * q, b: cn.b + (cv.b - cn.b) * q };
+      this.applyCamera();
+    }
     if (this.camTarget) {
-      this.cx += (this.camTarget.x - this.cx) * Math.min(1, dt * 9);
-      this.cy += (this.camTarget.y - this.cy) * Math.min(1, dt * 9);
-      if (Math.hypot(this.camTarget.x - this.cx, this.camTarget.y - this.cy) < 1) this.camTarget = null;
+      this.cx += (this.camTarget.x - this.cx) * Math.min(1, camDt * 11);
+      this.cy += (this.camTarget.y - this.cy) * Math.min(1, camDt * 11);
+      if (Math.hypot(this.camTarget.x - this.cx, this.camTarget.y - this.cy) < 1 || performance.now() > this.camUntil) this.camTarget = null;
       this.applyCamera();
     } else if (this.follow && s.hero.respawnIn <= 0 && this.canPan() && performance.now() - this.lastDrag > 2500) {
       this.cx += (px(s.hero.x) - this.cx) * 0.08;
@@ -791,7 +918,7 @@ export class GameScene extends Phaser.Scene {
       this.applyCamera();
     }
     if (this.terrain) {
-      const wantHi = this.zoom > 1.15;
+      const wantHi = this.zoom > 1.25;
       if (wantHi !== this.terrainHi) {
         const { displayWidth, displayHeight } = this.terrain;
         this.terrain.setTexture(wantHi ? 'terrain_hi' : 'terrain_lo').setDisplaySize(displayWidth, displayHeight);
@@ -800,6 +927,11 @@ export class GameScene extends Phaser.Scene {
     }
     const lerp = (from: number | undefined, to: number) => (from === undefined ? to : from + (to - from) * a);
 
+    // Rien n'est encore construit : les emplacements respirent, pour montrer où poser la première tourelle.
+    if (!s.towers.length && s.phase !== 'over' && this.selectedSlot === null) {
+      const k = (t * 0.7) % 1;
+      for (const sl of this.map.slots) g.lineStyle(3, 0xffffff, 0.75 * (1 - k)).strokeCircle(px(sl.x), px(sl.y), 18 + k * 15);
+    }
     // ---- sélection
     if (this.selectedSlot !== null) {
       const sl = this.map.slots[this.selectedSlot];
@@ -858,7 +990,7 @@ export class GameScene extends Phaser.Scene {
       }
       const x = px(tw.x);
       const y = px(tw.y);
-      const tier = 1 + 0.06 * tw.path.length;
+      const tier = (1 + 0.06 * tw.path.length) * (1 + (this.unitScale - 1) * 0.5);
       const dead = tw.hp <= 0;
       const alpha = tw.disabledFor > 0 ? 0.55 : 1;
       const pulse = HEADLESS_TOWERS.has(tw.type) && !dead ? 1 + Math.sin(t * (tw.type === 'foudre' ? 7 : 3) + tw.id) * (tw.type === 'foudre' ? 0.04 : 0.03) : 1;
@@ -914,8 +1046,8 @@ export class GameScene extends Phaser.Scene {
 
     // ---- pièges (sous les ennemis)
     for (const tr of s.traps ?? []) this.drawTrap(tr, t);
-    if (this.selectedCell) {
-      const c = this.selectedCell;
+    if (this.cell) {
+      const c = this.cell;
       g.lineStyle(6, INK, 0.8).strokeRoundedRect(px(c.x) - TILE / 2, px(c.y) - TILE / 2, TILE, TILE, 8);
       g.lineStyle(3, 0xffffff, 0.95).strokeRoundedRect(px(c.x) - TILE / 2, px(c.y) - TILE / 2, TILE, TILE, 8);
     }
@@ -929,7 +1061,7 @@ export class GameScene extends Phaser.Scene {
       const axisX = px(lerp(p?.x, e.x));
       const axisY = px(lerp(p?.y, e.y));
       const edef = ENEMIES[e.type];
-      const size = edef.size * TILE;
+      const size = edef.size * TILE * (edef.size > 1.2 ? 1 + (this.unitScale - 1) * 0.4 : this.unitScale) * (e.leader ? LEADER.size : 1);
       let img = this.enemies.get(e.id);
       if (!img) {
         img = this.add.image(axisX, axisY, e.type, 0).setOrigin(0.5, 0.5);
@@ -1006,8 +1138,26 @@ export class GameScene extends Phaser.Scene {
       else img.clearTint();
       if (edef.heals) this.under!.fillStyle(0x7dffc0, 0.05).fillCircle(x, y, edef.heals.radius * TILE).lineStyle(1.5, 0x7dffc0, 0.18).strokeCircle(x, y, edef.heals.radius * TILE);
       if (e.shield > 0) {
-        g.fillStyle(0x8be6ff, 0.22).fillCircle(x, y, size * 0.6);
-        g.lineStyle(3, 0xd8f6ff, 0.9).strokeCircle(x, y, size * 0.6);
+        g.fillStyle(0x8be6ff, 0.12).fillCircle(x, y, size * 0.56);
+        g.lineStyle(2, 0xd8f6ff, 0.8).strokeCircle(x, y, size * 0.6);
+      }
+      if (e.leader) {
+        // Meneur : zone d'influence dorée au sol et chevron de commandement au-dessus de lui.
+        under.fillStyle(0xffd84a, 0.07).fillCircle(x, y, LEADER.radius * TILE);
+        under.lineStyle(2, 0xffd84a, 0.4).strokeCircle(x, y, LEADER.radius * TILE * (0.96 + 0.04 * Math.sin(t * 5)));
+        const cy = y - size * 0.66 - 13 * this.unitScale - Math.abs(Math.sin(t * 4)) * 3;
+        const w = 8 * this.unitScale;
+        for (const [o, col] of [[2.5, INK], [0, 0xffd84a]] as const)
+          for (const dy of [0, -w * 0.75]) g.fillStyle(col, 1).fillTriangle(x - w - o, cy + dy - o, x + w + o, cy + dy - o, x, cy + dy + w * 0.7 + o);
+      }
+      if (e.id === s.markedEnemy) {
+        // Cible prioritaire : viseur qui se resserre et tourne lentement.
+        const R = size * 0.62 + 5 + Math.sin(t * 6) * 2;
+        for (const [w, col] of [[6, INK], [3, 0xffd84a]] as const)
+          for (let k = 0; k < 4; k++) {
+            const a0 = t * 1.2 + (k * Math.PI) / 2;
+            g.lineStyle(w, col, 1).beginPath().arc(x, y, R, a0, a0 + 0.95).strokePath();
+          }
       }
       if (e.dotFor > 0) {
         const fy = y - size * 0.62 - Math.sin(t * 12 + e.id) * 2;
@@ -1036,7 +1186,7 @@ export class GameScene extends Phaser.Scene {
         img = this.add.image(px(p.x), px(p.y), 'bolt').setOrigin(0.5, 0.5);
         this.pickups.set(p.id, img);
       }
-      const size = TILE * (0.36 + Math.min(0.2, p.value / 120));
+      const size = TILE * (0.36 + Math.min(0.2, p.value / 120)) * this.unitScale;
       const beat = 1 + Math.sin(t * 6 + p.id) * 0.12;
       img.setPosition(px(p.x), px(p.y)).setDisplaySize(size * 1.5 * beat, size * 1.5 * beat).setRotation(t * 1.5 + p.id).setDepth(120);
       img.setAlpha(p.ttl < 3 ? 0.4 + Math.abs(Math.sin(t * 10)) * 0.6 : 1);
@@ -1068,7 +1218,7 @@ export class GameScene extends Phaser.Scene {
         this.dustClock = 0.12;
         this.effects?.step(x - Math.cos(this.heroFacing) * TILE * 0.3, y - Math.sin(this.heroFacing) * TILE * 0.3);
       }
-      const size = TILE * 1.05;
+      const size = TILE * 1.05 * this.unitScale;
       if (moving) this.heroCycle += dt * 5;
       this.hero.setFrame(Math.floor(this.heroCycle * FRAMES) % FRAMES);
       this.under!.fillStyle(0x05070f, 0.16).fillEllipse(x + 3, y + 5, size * 0.95, size * 0.86).fillStyle(0x05070f, 0.24).fillEllipse(x + 3, y + 5, size * 0.74, size * 0.66);

@@ -64,6 +64,28 @@ export const ENEMIES: Record<EnemyTypeId, EnemyDef> = {
   sentinelle: { id: 'sentinelle', name: 'Sentinelle', desc: 'Boss : armurée, canon à très longue portée, s’arrête pour tirer.', hp: 1300, shield: 0, speed: 0.4, attack: 26, attackRange: 5.2, attackCooldown: 2.4, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, armor: 6, halts: true, size: 1.85 },
 };
 
+/**
+ * Meneur : un ennemi ordinaire promu, qui accélère sa troupe. Sa mort la fait chanceler et rapporte gros.
+ * C'est la cible à désigner aux tours : l'abattre tôt change la vague.
+ */
+export const LEADER = {
+  fromWave: 4,
+  /** Un meneur de plus toutes les `perWaves` vagues, jusqu'à `max`. */
+  perWaves: 8,
+  max: 3,
+  types: ['grunt', 'runner', 'brute', 'bouclier', 'blinde'] as EnemyTypeId[],
+  hp: 3,
+  bounty: 3,
+  size: 1.22,
+  radius: 2.4,
+  /** Accélération des ennemis proches. */
+  haste: 1.35,
+  /** À sa mort, les ennemis proches sont ralentis d'autant, pendant ce temps. */
+  stagger: 0.6,
+  staggerFor: 2,
+};
+export const leaderCount = (wave: number) => (wave < LEADER.fromWave || wave % WAVE_CONFIG.bossEvery === 0 ? 0 : Math.min(LEADER.max, 1 + Math.floor((wave - LEADER.fromWave) / LEADER.perWaves)));
+
 export const BOSS_POOL: EnemyTypeId[] = ['colosse', 'reine', 'sentinelle'];
 
 export const WAVE_CONFIG = {

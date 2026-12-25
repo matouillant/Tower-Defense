@@ -5,7 +5,7 @@ import { GameMap, Rng } from '@td/shared';
  * Chaque carte a son biome (prairie alien, désert, toundra, volcan) : sol nuancé, route continue aux bords lumineux,
  * végétation dense en lisière qui se fond dans l'obscurité, lumière rasante et vignette.
  */
-export const TERRAIN_PAD = 120;
+export const TERRAIN_PAD = 440;
 
 const hex = (c: number, a = 1) => `rgba(${(c >> 16) & 255},${(c >> 8) & 255},${c & 255},${a})`;
 const mix = (a: number, b: number, t: number) => {
@@ -203,9 +203,10 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
     } else {
       if (k < 0.5) {
         // Fissure de lave.
-        shadow(hex(0xff6a3d, 0.9), 9);
-        c.strokeStyle = hex(0xffb347, 0.95);
-        c.lineWidth = 1.7;
+        // Discrète : le sol ne doit pas attirer l'œil plus que les unités.
+        shadow(hex(0xff6a3d, 0.5), 7);
+        c.strokeStyle = hex(0xd9763a, 0.55);
+        c.lineWidth = 1.5;
         c.lineCap = 'round';
         c.beginPath();
         let x = cx - 10;
@@ -351,14 +352,14 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
     c.fill();
     noShadow();
     const g = c.createLinearGradient(cx, cy - 18, cx, cy + 18);
-    g.addColorStop(0, '#dfe6f7');
-    g.addColorStop(0.5, '#8e9bbf');
-    g.addColorStop(1, '#55618a');
+    // Plot sombre, en creux : il se repère, mais laisse la vedette aux tourelles posées.
+    g.addColorStop(0, '#5a678f');
+    g.addColorStop(1, '#2c3554');
     c.fillStyle = g;
-    circle(cx, cy, 18);
+    circle(cx, cy, 18.5);
     c.fill();
-    c.fillStyle = '#1a2036';
-    circle(cx, cy, 12.5);
+    c.fillStyle = '#141a2e';
+    circle(cx, cy, 14.5);
     c.fill();
     // Crans du plot.
     c.strokeStyle = 'rgba(13,18,32,0.55)';
@@ -366,14 +367,14 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4 + Math.PI / 8;
       c.beginPath();
-      c.moveTo(cx + Math.cos(a) * 13.5, cy + Math.sin(a) * 13.5);
-      c.lineTo(cx + Math.cos(a) * 17, cy + Math.sin(a) * 17);
+      c.moveTo(cx + Math.cos(a) * 15, cy + Math.sin(a) * 15);
+      c.lineTo(cx + Math.cos(a) * 18, cy + Math.sin(a) * 17);
       c.stroke();
     }
     // Le signe + indique une construction possible, même sans distinguer la couleur.
-    shadow(hex(col, 0.85), 6);
-    c.strokeStyle = hex(col);
-    c.lineWidth = 3.5;
+    c.lineCap = 'round';
+    c.strokeStyle = hex(col, 0.9);
+    c.lineWidth = 3.4;
     c.beginPath();
     c.moveTo(cx - 6, cy);
     c.lineTo(cx + 6, cy);
@@ -383,12 +384,12 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
     noShadow();
     if (s.high) {
       c.strokeStyle = '#0d1220';
-      c.lineWidth = 6;
-      circle(cx, cy, 24);
+      c.lineWidth = 5;
+      circle(cx, cy, 22);
       c.stroke();
       c.strokeStyle = '#ffd84a';
-      c.lineWidth = 3;
-      circle(cx, cy, 24);
+      c.lineWidth = 2.2;
+      circle(cx, cy, 22);
       c.stroke();
     }
   }
@@ -397,13 +398,13 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
   type Prop = { x: number; y: number; r: number; k: number };
   const props: Prop[] = [];
   const inMap = (x: number, y: number) => x > -10 && y > -10 && x < mw + 10 && y < mh + 10;
-  for (let i = 0; i < 520; i++) {
+  for (let i = 0; i < 1500; i++) {
     const x = -pad + rng.next() * W;
     const y = -pad + rng.next() * H;
     if (inMap(x, y)) continue;
     // Plus dense et plus grand vers l'extérieur.
     const out = Math.max(-x, x - mw, -y, y - mh, 0) / pad;
-    props.push({ x, y, r: 11 + out * 14 + rng.next() * 8, k: rng.next() });
+    props.push({ x, y, r: 11 + Math.min(1, out * 2.2) * 15 + rng.next() * 9, k: rng.next() });
   }
   // Quelques éléments à l'intérieur, sur les bords libres, pour casser le rectangle.
   for (let y = 0; y < m.height; y++)
@@ -571,7 +572,8 @@ export function bakeTerrain(m: GameMap, tile: number, scale: number): HTMLCanvas
   const fade = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number) => {
     const g = c.createLinearGradient(x0, y0, x1, y1);
     g.addColorStop(0, hex(b.edge, 0));
-    g.addColorStop(0.75, hex(b.edge, 0.85));
+    g.addColorStop(0.3, hex(b.edge, 0.32));
+    g.addColorStop(0.8, hex(b.edge, 0.8));
     g.addColorStop(1, hex(b.edge, 1));
     c.fillStyle = g;
     c.fillRect(rx, ry, rw, rh);

@@ -56,7 +56,8 @@ import { Net, loadSession, saveSession } from './net';
 import { audio } from './audio';
 import { award, buyTalent, missionUnlocked, nextCost, profile, resetTalents } from './profile';
 import { saveFxQuality } from './effects';
-import { GameScene, Tap, createGame } from './scene';
+import { ICON, type IconId } from './icons';
+import { GameScene, type Insets, Tap, createGame } from './scene';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -80,12 +81,10 @@ let treeView: { type: TowerTypeId; towerId?: number } | null = null;
 /** Action sensible en attente d'une seconde pression pour être confirmée (quitter, relancer). */
 let confirming: { act: string; at: number } | null = null;
 
-/** Mêmes conditions que dans style.css : panneau latéral (téléphone couché) ou en bas (téléphone debout). */
-const SIDE_SHEET = matchMedia('(orientation: landscape) and (max-height: 520px)');
+/** Mêmes conditions que dans game.css : commandes sur les côtés (téléphone couché), panneau en bas (téléphone debout). */
+const RAILS = matchMedia('(orientation: landscape) and (max-height: 520px)');
 const BOTTOM_SHEET = matchMedia('(max-width: 700px)');
 
-let aiShown = '';
-let aiShownAt = 0;
 const speedLabel = (v: number) => `x${String(v).replace('.', ',')}`;
 
 const cmd = (c: Command) => {
@@ -103,16 +102,60 @@ const canFullscreen = !!(document.fullscreenEnabled || anyDoc.webkitFullscreenEn
 const isFullscreen = () => !!(document.fullscreenElement || anyDoc.webkitFullscreenElement);
 const isStandalone = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
 const isIPhone = /iPhone|iPod/.test(navigator.userAgent);
-async function toggleFullscreen() {
+const FS_KEY = 'td:fullscreen';
+const remember = (key: string, v: string) => {
   try {
-    if (isFullscreen()) await (document.exitFullscreen?.() ?? anyDoc.webkitExitFullscreen?.());
-    else await (anyRoot.requestFullscreen?.({ navigationUI: 'hide' }) ?? anyRoot.webkitRequestFullscreen?.());
+    localStorage.setItem(key, v);
   } catch {
-    toast('Plein écran indisponible ici.', 'err');
+    /* stockage indisponible : le réglage ne vaut que pour cette fois */
+  }
+};
+const recall = (key: string) => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+/** Le passage en plein écran peut faire perdre le focus un instant : ce n'est pas le joueur qui s'en va. */
+let fsChangedAt = -9999;
+async function setFullscreen(on: boolean, quiet = false) {
+  if (!canFullscreen || on === isFullscreen()) return;
+  fsChangedAt = performance.now();
+  try {
+    if (on) await (anyRoot.requestFullscreen?.({ navigationUI: 'hide' }) ?? anyRoot.webkitRequestFullscreen?.());
+    else await (document.exitFullscreen?.() ?? anyDoc.webkitExitFullscreen?.());
+  } catch {
+    if (!quiet) toast('Plein écran indisponible ici.', 'err');
+  }
+}
+function toggleFullscreen() {
+  const on = !isFullscreen();
+  remember(FS_KEY, on ? 'on' : 'off');
+  setFullscreen(on);
+}
+/** Au lancement d'une partie sur téléphone : plein écran d'office, sauf si le joueur l'a déjà refusé avec le bouton. */
+function immerse() {
+  const pref = recall(FS_KEY);
+  if (pref === 'on' || (pref !== 'off' && matchMedia('(pointer: coarse)').matches)) setFullscreen(true, true);
+}
+/** Empêche l'écran de s'éteindre pendant la partie (on regarde souvent une vague sans toucher l'écran). */
+let wake: { release(): Promise<void> } | null = null;
+async function keepAwake(on: boolean) {
+  const api = (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void>; addEventListener(t: string, f: () => void): void }> } }).wakeLock;
+  try {
+    if (on && !wake && api && !document.hidden) {
+      const lock = await api.request('screen');
+      wake = lock;
+      lock.addEventListener('release', () => (wake = null));
+    } else if (!on && wake) await wake.release();
+  } catch {
+    /* refusé par le navigateur (économie d'énergie) : sans conséquence */
   }
 }
 const fsLabel = () => (isFullscreen() ? 'Quitter le plein écran' : 'Plein écran');
 const onFullscreenChange = () => {
+  fsChangedAt = performance.now();
   if (state) renderGame();
   else renderLobby();
 };
@@ -137,6 +180,8 @@ function confirmed(act: string): boolean {
 }
 const confirmLabel = (act: string, label: string) => (confirming?.act === act ? 'Confirmer ?' : label);
 
+/** Message en cours dans le bandeau de vague. */
+let ticker: { text: string; cls: string; until: number } | null = null;
 let lastToast = '';
 let lastToastAt = 0;
 /** Téléphone, en portrait comme en paysage (écran étroit ou peu haut). */
@@ -149,6 +194,13 @@ function toast(text: string, cls = '') {
   if (text === lastToast && now - lastToastAt < 4000) return;
   lastToast = text;
   lastToastAt = now;
+  // En jeu, les messages passent dans le bandeau de vague : ils ne recouvrent jamais le terrain.
+  if (state && !$('game').hidden) {
+    ticker = { text, cls, until: now + 2600 };
+    renderWaveBox(state);
+    setTimeout(() => state && renderWaveBox(state), 2650);
+    return;
+  }
   const el = document.createElement('div');
   el.className = `toast ${cls}`;
   el.textContent = text;
@@ -195,38 +247,61 @@ async function share(code: string) {
   }
 }
 
+/** Partie lancée d'un seul appui depuis l'accueil : le salon est créé et démarré tout seul. */
+let quick: { difficulty: Difficulty; mission: MissionId | null } | null = null;
+type HomeTab = 'duo' | 'campaign' | 'talents' | null;
+const invited = /^\/join\/([A-Za-z0-9]{5})/.exec(location.pathname)?.[1]?.toUpperCase() ?? '';
+let homeTab: HomeTab = invited ? 'duo' : null;
+const LEVEL_KEY = 'td:difficulty';
+const NAME_KEY = 'td:name';
+const homeLevel = (): Difficulty => {
+  const v = recall(LEVEL_KEY) as Difficulty | null;
+  return v && v in DIFFICULTIES ? v : 'difficile';
+};
+const playerName = () => ($<HTMLInputElement>('name')?.value ?? net.session?.name ?? recall(NAME_KEY) ?? '').trim() || 'Joueur';
+
+function playNow(mission: MissionId | null) {
+  quick = { difficulty: homeLevel(), mission };
+  pendingName = playerName();
+  net.connect({ m: 'create', name: pendingName, seed: $<HTMLInputElement>('seed')?.value ?? '' });
+  renderLobby();
+}
+
+function renderHome(el: HTMLElement) {
+  if (quick) return render(el, `<div class="loading"><div class="orbit" aria-hidden="true"><img src="${ART.hero.url}" alt="" /></div><b>Déploiement du Dôme…</b></div>`);
+  const level = homeLevel();
+  const stars = MISSIONS.reduce((n, m) => n + (profile.stars[m.id] ?? 0), 0);
+  const tab = (id: HomeTab, label: string, note: string) => `<button data-act="tab" data-id="${id}" class="${homeTab === id ? 'on' : ''}"><b>${label}</b><small>${note}</small></button>`;
+  let sheet = '';
+  if (homeTab === 'duo') {
+    sheet = `<div class="card"><label>Ton pseudo<input id="name" maxlength="20" value="${esc(recall(NAME_KEY) ?? '')}" placeholder="Joueur" /></label>
+      <div class="row"><input id="code" maxlength="5" aria-label="Code de la partie" placeholder="CODE" value="${esc(invited)}" style="text-transform:uppercase" /><button class="primary" data-act="join">Rejoindre</button></div>
+      <div class="or">ou</div>
+      <button data-act="create">Créer un salon et inviter</button>
+      <input id="seed" maxlength="40" aria-label="Graine de carte facultative" placeholder="Graine de carte (facultatif)" /></div>`;
+  } else if (homeTab === 'campaign') sheet = `<div class="card"><div class="missions">${missionList(null, 'playMission')}</div></div>`;
+  else if (homeTab === 'talents') {
+    showTalents = true;
+    sheet = talentsCard();
+  }
+  render(el, `<div class="home-grid ${homeTab ? 'open' : ''}">
+    <header class="cover">
+      <div class="orbit" aria-hidden="true"><img src="${ART.hero.url}" alt="" /></div>
+      <div><h1>Boulon <span>&amp; le Dôme</span></h1>
+      <p class="pitch">Pose tes tourelles, protège le Dôme. Boulon répare et ramasse, piloté par l’IA ou par un ami.</p></div>
+    </header>
+    <div class="console">
+      <div class="levels" role="group" aria-label="Difficulté">${(Object.keys(DIFFICULTIES) as Difficulty[]).map((d) => `<button data-act="level" data-id="${d}" class="${d === level ? 'on' : ''}">${DIFFICULTIES[d].name}</button>`).join('')}</div>
+      <button class="play" data-act="play">${ICON.play}<span>Jouer</span></button>
+      <div class="tabs">${tab('campaign', 'Campagne', `★ ${stars}/${MISSIONS.length * 3}`)}${tab('duo', 'À deux', 'code ou lien')}${tab('talents', 'Talents', `◆ ${profile.shards}`)}</div>
+      ${sheet}
+      ${online ? '' : '<p class="muted">Connexion au serveur…</p>'}${isIPhone && !isStandalone ? fsButton() : ''}
+    </div></div>`);
+}
+
 function renderLobby() {
   const el = $('lobby');
-  if (!lobby) {
-    const urlCode = /^\/join\/([A-Za-z0-9]{5})/.exec(location.pathname)?.[1] ?? '';
-    const saved = loadSession();
-    render(
-      el,
-      `<div class="home-grid">
-        <header class="cover">
-          <div class="orbit" aria-hidden="true"><img src="${ART.hero.url}" alt="" /></div>
-          <div><p class="genre">Tower defense · Solo ou duo</p>
-          <h1>Boulon <span>&amp; le Dôme</span></h1>
-          <p class="pitch">Déploie tes tourelles et protège le Dôme. Boulon prend les réparations en charge, piloté par l’IA ou par un ami.</p></div>
-        </header>
-        <div class="console">
-        <div class="card">
-        <label>Ton pseudo<input id="name" maxlength="20" value="${esc(saved?.name ?? '')}" placeholder="Joueur" /></label>
-      </div>
-      <div class="card">
-        <b>Rejoindre une partie</b>
-        <div class="row"><input id="code" maxlength="5" aria-label="Code de la partie" placeholder="CODE" value="${esc(urlCode.toUpperCase())}" style="text-transform:uppercase" /><button class="primary" data-act="join">Rejoindre</button></div>
-      </div>
-      <div class="card">
-        <b>Créer une partie</b>
-        <input id="seed" maxlength="40" aria-label="Graine de carte facultative" placeholder="Graine de carte (facultatif)" />
-        <small>Laisse vide pour une carte aléatoire ou réutilise une graine pour retrouver le même terrain.</small>
-        <button class="primary" data-act="create">Créer une partie →</button>
-      </div>
-      ${online ? '' : '<p class="muted">Connexion au serveur…</p>'}${fsButton()}</div></div>`,
-    );
-    return;
-  }
+  if (!lobby || quick) return renderHome(el);
   const mine = (r: Role) => role === r;
   const slots = lobby.slots
     .map((s) => {
@@ -267,8 +342,19 @@ $('lobby').addEventListener('click', (ev) => {
   const btn = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
   if (!btn) return;
   const act = btn.dataset.act;
-  const name = ($<HTMLInputElement>('name')?.value ?? net.session?.name ?? '').trim() || 'Joueur';
-  if (act === 'create') {
+  const name = playerName();
+  if ($<HTMLInputElement>('name')) remember(NAME_KEY, name === 'Joueur' ? '' : name);
+  // Le plein écran doit partir directement d'un appui du joueur : on le demande ici, au moment où il lance la partie.
+  if (act === 'play' || act === 'playMission' || act === 'start') immerse();
+  if (act === 'play') playNow(null);
+  else if (act === 'playMission') playNow(btn.dataset.id as MissionId);
+  else if (act === 'level') {
+    remember(LEVEL_KEY, btn.dataset.id!);
+    renderLobby();
+  } else if (act === 'tab') {
+    homeTab = homeTab === btn.dataset.id ? null : (btn.dataset.id as HomeTab);
+    renderLobby();
+  } else if (act === 'create') {
     pendingName = name;
     net.connect({ m: 'create', name, seed: $<HTMLInputElement>('seed').value });
   } else if (act === 'join') {
@@ -288,6 +374,7 @@ $('lobby').addEventListener('click', (ev) => {
     net.send({ m: 'mission', id: first.id });
   } else if (act === 'talents') {
     showTalents = !showTalents;
+    if (!lobby) homeTab = null;
     renderLobby();
   } else if (act === 'buyTalent') {
     if (buyTalent(btn.dataset.id as TalentId)) net.send({ m: 'profile', talents: profile.talents });
@@ -303,16 +390,20 @@ $('lobby').addEventListener('click', (ev) => {
 });
 let pendingName = 'Joueur';
 
+function missionList(cur: MissionId | null, act: 'mission' | 'playMission'): string {
+  return MISSIONS.map((m) => {
+    const open = missionUnlocked(m.id);
+    const st = profile.stars[m.id] ?? 0;
+    return `<button class="mission ${cur === m.id ? 'on' : ''}" data-act="${act}" data-id="${m.id}" ${open ? '' : 'disabled'}>
+      <b>${m.name}</b><span class="stars">${'★'.repeat(st)}${'☆'.repeat(3 - st)}</span><small>${open ? `${m.brief} · ${DIFFICULTIES[m.difficulty].name}` : 'Gagne la mission précédente pour la débloquer.'}</small></button>`;
+  }).join('');
+}
+
 /** Partie libre ou mission de campagne (le stratège choisit ; étoiles et verrous viennent de son appareil). */
 function modeCard(): string {
   const cur = missionById(lobby?.mission);
   if (role !== 'strategist') return `<div class="card"><b>Mode</b><div class="muted">${cur ? `Campagne · ${cur.name} — ${cur.brief}` : 'Partie libre'}</div></div>`;
-  const list = MISSIONS.map((m) => {
-    const open = missionUnlocked(m.id);
-    const st = profile.stars[m.id] ?? 0;
-    return `<button class="mission ${cur?.id === m.id ? 'on' : ''}" data-act="mission" data-id="${m.id}" ${open ? '' : 'disabled'}>
-      <b>${m.name}</b><span class="stars">${'★'.repeat(st)}${'☆'.repeat(3 - st)}</span><small>${open ? `${m.brief} · ${DIFFICULTIES[m.difficulty].name}` : 'Gagne la mission précédente pour la débloquer.'}</small></button>`;
-  }).join('');
+  const list = missionList(cur?.id ?? null, 'mission');
   return `<div class="card"><b>Mode</b><div class="chips"><button data-act="mission" data-id="" class="${cur ? '' : 'on'}">Partie libre</button><button data-act="campaign" class="${cur ? 'on' : ''}">Campagne</button></div>
     ${cur || showCampaign ? `<div class="missions">${list}</div>` : ''}</div>`;
 }
@@ -363,7 +454,10 @@ function goHome() {
   aiPanelOpen = false;
   treeView = null;
   confirming = null;
+  quick = null;
+  homeTab = null;
   scene?.reset();
+  keepAwake(false);
   $('game').hidden = true;
   $('modal').hidden = true;
   $('lobby').hidden = false;
@@ -380,6 +474,17 @@ const seenEnemies = new Set<string>((() => {
     return [];
   }
 })());
+/** Le premier meneur d'une partie est annoncé avec le geste à faire. */
+let leaderTold = false;
+function announceLeader(s: GameState) {
+  if (s.wave === 0) leaderTold = false;
+  if (leaderTold || role !== 'strategist' || !s.enemies.some((e) => e.leader)) return;
+  leaderTold = true;
+  toast('Un meneur accélère sa troupe : touche-le pour le désigner aux tours', 'info');
+}
+/** Nombre d'ennemis de la vague en cours, pour la jauge d'avancement (elle ne recule pas si un boss en fait naître). */
+let waveTotal = 0;
+let waveSeen = -1;
 function announceNewEnemies(s: GameState) {
   for (const e of s.enemies) {
     if (seenEnemies.has(e.type)) continue;
@@ -390,7 +495,7 @@ function announceNewEnemies(s: GameState) {
       /* stockage indisponible : on annoncera de nouveau la prochaine fois */
     }
     const d = ENEMIES[e.type];
-    if (e.type !== 'grunt') toast(SMALL_SCREEN.matches ? `${d.boss ? 'Boss' : 'Nouveau'} : ${d.name}${d.flies ? ' (vole)' : ''}` : `${d.boss ? 'Boss' : 'Nouveau'} : ${d.name}. ${d.desc}`, 'info');
+    if (e.type !== 'grunt') toast(`${d.boss ? 'Boss' : 'Nouveau'} : ${d.name}${d.flies ? ' (vole)' : ''}`, 'info');
   }
 }
 
@@ -416,6 +521,11 @@ net.onMessage = (msg: ServerMessage) => {
       saveSession(net.session);
       history.replaceState(null, '', `/join/${lobby.code}`);
       net.send({ m: 'profile', talents: profile.talents });
+      if (quick && !lobby.started) {
+        if (quick.mission) net.send({ m: 'mission', id: quick.mission });
+        else net.send({ m: 'difficulty', level: quick.difficulty });
+        net.send({ m: 'start' });
+      }
       renderLobby();
       break;
     case 'lobby':
@@ -426,6 +536,7 @@ net.onMessage = (msg: ServerMessage) => {
       else renderGame();
       break;
     case 'started':
+      quick = null;
       map = msg.map;
       // Nouvelle partie (première, ou relancée dans le même salon) : on repart d'un affichage vierge.
       state = null;
@@ -444,15 +555,20 @@ net.onMessage = (msg: ServerMessage) => {
         const created = createGame($('canvas'), map);
         scene = created.scene;
         scene.onTap = onTap;
+        // Banc de test local : position à l'écran d'une case.
+        if (location.hostname === 'localhost') Object.assign(window, { __td: { at: (x: number, y: number) => scene!.screenOf(x, y), map: () => map, state: () => state, panel: () => panel } });
+        syncInsets();
         // La zone de jeu change de taille quand le bandeau ou la barre se remplissent : on recale le canvas.
         new ResizeObserver(([entry]) => created.resize(entry.contentRect.width, entry.contentRect.height)).observe($('stage'));
       } else scene.setMap(map);
+      keepAwake(true);
       break;
     case 'state':
       if (msg.sim) lastSim = msg.sim;
       restoring = false;
       state = msg.state;
       announceNewEnemies(msg.state);
+      announceLeader(msg.state);
       scene?.pushState(msg.state, msg.events);
       for (const e of msg.events) onEvent(e);
       soundState(msg.state);
@@ -460,6 +576,7 @@ net.onMessage = (msg: ServerMessage) => {
       renderGame();
       break;
     case 'error':
+      quick = null;
       if (msg.code === 'noroom' && state && map && lastSim && net.session && state.phase !== 'over' && !restoring) {
         // Le serveur a redémarré et perdu la partie : on la lui renvoie, elle reprend là où elle en était.
         restoring = true;
@@ -523,7 +640,7 @@ function onEvent(e: GameEvent) {
   soundOf(e);
   // Les messages de l'IA ne s'affichent pas en surimpression : ils vont dans la petite bulle du bas de carte.
   if (e.t === 'msg' && e.from === 'jeu') toast(e.text);
-  else if (e.t === 'income') toast(`Vague ${e.wave} terminée : +${e.amount} ressources`);
+  else if (e.t === 'income') toast(`Vague ${e.wave} tenue : +${e.amount} ressources`, 'info');
   else if (e.t === 'contract') toast(e.won ? `Contrat rempli : +${e.reward} ressources` : 'Contrat manqué : le Dôme a été touché.', e.won ? 'info' : 'err');
   else if (e.t === 'wave') toast(e.boss ? `Vague ${e.wave} : un boss approche !` : `Vague ${e.wave}`);
 }
@@ -551,12 +668,12 @@ function select(next: typeof panel) {
     scene.selectedCell = next?.kind === 'path' ? { x: next.x, y: next.y } : next?.kind === 'trap' ? (state?.traps.find((t) => t.id === next.id) ?? null) : null;
     // Sur petit écran, on décale la carte pour que la cible ne soit pas cachée par le panneau.
     const target = next?.kind === 'tower' ? state?.towers.find((t) => t.id === next.id) : next?.kind === 'slot' ? map?.slots[next.id] : next?.kind === 'deposit' ? map?.deposits[next.id] : next?.kind === 'path' ? next : next?.kind === 'trap' ? state?.traps.find((t) => t.id === next.id) : null;
-    if (target) {
-      if (SIDE_SHEET.matches) scene.focusOn(target.x, target.y, 0.22, 0);
-      else if (BOTTOM_SHEET.matches) scene.focusOn(target.x, target.y, 0, 0.22);
-      // Grand écran : le panneau se range du côté opposé à la cible, pour ne pas cacher sa zone de tir.
-      else if (map) $('panel').dataset.side = target.x < map.width / 2 ? 'right' : 'left';
-    }
+    // Grand écran : le panneau se range du côté opposé à la cible, pour ne pas cacher sa zone de tir.
+    if (target && map) $('panel').dataset.side = target.x < map.width / 2 ? 'right' : 'left';
+    renderGame();
+    syncCover();
+    if (target) scene.focusOn(target.x, target.y);
+    return;
   }
   renderGame();
 }
@@ -570,6 +687,14 @@ function onTap(tap: Tap, x: number, y: number) {
       movingTower = null;
       return select(null);
     }
+    if (tap.kind === 'enemy') {
+      // Toucher un ennemi en fait la cible prioritaire de toutes les tours ; le toucher encore annule.
+      const e = state.enemies.find((q) => q.id === tap.id);
+      const off = state.markedEnemy === tap.id;
+      cmd({ c: 'mark', enemyId: off ? null : tap.id });
+      if (e) toast(off ? 'Cible libérée' : `Cible prioritaire : ${ENEMIES[e.type].name}`);
+      return select(null);
+    }
     if (tap.kind === 'tower' || tap.kind === 'slot' || tap.kind === 'trap' || tap.kind === 'path') return select(tap);
     if (tap.kind === 'deposit' && state.heroController === 'ai') return select(tap);
     return select(null);
@@ -580,7 +705,7 @@ function onTap(tap: Tap, x: number, y: number) {
     if (tap.kind === 'deposit') cmd({ c: 'task', task: { kind: 'harvest', depositId: tap.id } });
     else if (tap.kind === 'prospect') cmd({ c: 'task', task: { kind: 'prospect', zoneId: tap.id } });
     else {
-      const p = tap.kind === 'slot' ? map.slots[tap.id] : tap;
+      const p = tap.kind === 'slot' ? map.slots[tap.id] : tap.kind === 'enemy' ? { x, y } : tap;
       cmd({ c: 'task', task: { kind: 'move', x: p.x, y: p.y } });
     }
   }
@@ -593,10 +718,11 @@ function renderGame() {
   const s = state;
   const hs = heroStats(s.hero.upgrades, s.hero.perks);
   const revive = reviveCost(s.wave);
+  const heroDown = s.hero.waitingRevive || s.hero.respawnIn > 0;
   const heroLine = s.hero.waitingRevive
-    ? `<span class="warn">à terre · il faut ${revive}</span>`
+    ? `<span class="warn"><span class="l">à terre · </span>il faut ${revive}</span>`
     : s.hero.respawnIn > 0
-      ? `<span class="warn">à terre · ${Math.ceil(s.hero.respawnIn)} s · ${revive}</span>`
+      ? `<span class="warn"><span class="l">à terre · </span>${Math.ceil(s.hero.respawnIn)} s<span class="l"> · ${revive}</span></span>`
       : `<b>${Math.ceil(s.hero.hp)}</b><span class="l"> PV · ${s.hero.carry}/${hs.carryCap}</span>`;
   const pill = (cls: string, icon: string, html: string) => `<span class="pill ${cls}">${icon}${html}</span>`;
   const bolt = `<img src="${ART.bolt.url}" alt="" />`;
@@ -612,48 +738,16 @@ function renderGame() {
   const speedCycle = `<button data-act="speedCycle" class="speed-cycle ${asked > lobby.speed ? 'asked' : ''}" ${role ? '' : 'disabled'}>${speedLabel(lobby.speed)}${pending}</button>`;
   render(
     $('hud'),
-    `${pill('wave', '', `<span class="l">Vague </span><span class="s">V</span><b>${s.wave}</b>${s.mission ? `<span class="l">/${s.mission.waves}</span>` : ''}`)}
+    `<div class="stats">${pill('wave', '', `<span class="l">Vague </span><span class="s">V</span><b>${s.wave}</b>${s.mission ? `<span>/${s.mission.waves}</span>` : ''}`)}
+     ${pill(s.baseHp <= s.stats.baseHpStart * 0.3 ? 'heart critical' : 'heart', '<i>♥</i>', `<b>${s.baseHp}</b><meter aria-label="Intégrité du Dôme" min="0" max="${s.stats.baseHpStart}" value="${s.baseHp}"></meter>`)}
+     ${pill('scrap', bolt, `<b>${Math.floor(s.scrap)}</b>`)}
      ${pill(`threat ${(s.threat ?? 1) >= 2 ? 'hot' : (s.threat ?? 1) >= 1.3 ? 'warm' : ''}`, '<i>☠</i>', `<span class="l">Menace </span><b>×${(s.threat ?? 1).toFixed(1)}</b>`)}
-     ${pill(s.baseHp <= s.stats.baseHpStart * 0.3 ? 'heart critical' : 'heart', '<i>♥</i>', `<b>${s.baseHp}</b><meter aria-label="Intégrité du Dôme" min="0" max="${s.stats.baseHpStart}" value="${s.baseHp}"></meter>`)}${pill('scrap', bolt, `<b>${Math.floor(s.scrap)}</b>`)}
-     ${pill('hero', `<img src="${ART.hero.url}" alt="" />`, `<span class="l">${s.heroController === 'ai' ? 'IA · ' : ''}</span>${heroLine}`)}
-     <span class="grow"></span>${canFullscreen ? `<button data-act="fullscreen" class="fs-btn ${isFullscreen() ? 'on' : ''}" title="${fsLabel()} (touche F)">⛶</button>` : ''}${role ? `<button data-act="pause" class="pause-btn ${lobby.paused ? 'on' : ''}" title="Pause (touche P ou Espace)"><i class="${lobby.paused ? 'ico-play' : 'ico-pause'}"></i></button>` : ''}<span class="speed">${speedBtns}</span>${speedCycle}`,
+     ${pill(`hero ${heroDown ? 'down' : ''}`, `<img src="${ART.hero.url}" alt="" />`, `<span class="l">${s.heroController === 'ai' ? 'IA · ' : ''}</span>${heroLine}`)}</div>
+     <div class="sys">${canFullscreen && !isFullscreen() ? `<button data-act="fullscreen" class="sq" title="Plein écran (touche F)" aria-label="Plein écran">${ICON.full}</button>` : ''}${role ? `<button data-act="pause" class="sq ${lobby.paused ? 'on' : ''}" title="Pause (touche P ou Espace)" aria-label="Pause">${lobby.paused ? ICON.play : ICON.pause}</button>` : ''}<span class="speed">${speedBtns}</span>${speedCycle}</div>`,
   );
-  // Bulle de l'IA, en bas de la carte, sans rien décaler. Visible pour le stratège, qui la pilote.
-  const aiText = s.heroController === 'ai' && role === 'strategist' ? s.ai.message : '';
-  if (aiText !== aiShown) {
-    aiShown = aiText;
-    aiShownAt = performance.now();
-  }
-  const fresh = aiText && performance.now() - aiShownAt < 6000;
-  render($('ai-say'), fresh ? `<b>IA</b> ${esc(aiText)}` : '');
-  $('ai-say').hidden = !fresh;
-  // Sur la carte : le gros bouton de lancement (stratège) ou le compte à rebours (autres joueurs).
   let over = '';
-  // Sur téléphone, le nombre d'ennemis est dans la barre du bas (bandeau de vague), pas sur la carte.
-  if (s.phase === 'wave') over = SMALL_SCREEN.matches ? '' : `<span class="tag">${s.enemies.length + s.toSpawn} ennemi${s.enemies.length + s.toSpawn > 1 ? 's' : ''}</span>`;
-  else if (s.phase !== 'over') {
-    const label = `Vague ${s.wave + 1}${isBossWave(s.wave + 1) ? ' · BOSS' : ''}`;
-    // Sur téléphone, le bouton de lancement va dans la barre du bas : il ne cache plus la carte.
-    over = role === 'strategist' && SMALL_SCREEN.matches
-      ? ''
-      : role === 'strategist'
-      ? `<button class="launch" data-act="ready">▶ Lancer la ${label.toLowerCase()} <small class="cd">${launchNote(s)}</small></button>`
-      : `<span class="tag">${label} dans ${Math.ceil(s.phaseTimer)} s</span>`;
-    if (!SMALL_SCREEN.matches) over += waveStrip(s);
-  }
-  const boss = s.enemies.find(e => e.hp > 0 && ENEMIES[e.type].boss);
-  if (boss) {
-    over = `<div class="boss-meter" data-boss="${boss.id}">
-      <strong>☠ ${ENEMIES[boss.type].name}</strong><span>${Math.ceil(boss.hp)} / ${boss.maxHp}${boss.shield > 0 ? ' · ◈ ' + Math.ceil(boss.shield) : ''}</span>
-      <progress value="${boss.hp}" max="${boss.maxHp}"></progress></div>`;
-  }
-  if (!online) over += `<span class="tag bad">hors ligne</span>`;
-  // Pause : un voile sur la carte, avec le bouton pour reprendre.
-  const pauseEl = $('pause');
-  pauseEl.hidden = !lobby.paused || s.phase === 'over';
-  render(pauseEl, lobby.paused
-    ? `<div class="box"><h2>Pause</h2><p>${esc(lobby.paused)} a mis la partie en pause.</p><p class="muted">Vous pouvez construire et améliorer en attendant.</p>${role ? '<button class="primary" data-act="resume">▶ Reprendre</button>' : ''}</div>`
-    : '');
+  if (!online) over = `<span class="tag bad">hors ligne</span>`;
+  $('game').classList.toggle('paused', !!lobby.paused && s.phase !== 'over');
   render($('overlay'), over);
   if (scene) scene.follow = role === 'hero';
   renderBar(s);
@@ -663,8 +757,35 @@ function renderGame() {
   renderModal(s);
 }
 
-// Les panneaux et messages se calent sur la hauteur réelle de la barre du bas, qui varie selon l'écran et le rôle.
-new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', `${$('bar').offsetHeight}px`)).observe($('bar'));
+/**
+ * L'interface est posée sur la carte, qui occupe tout l'écran. On mesure la place qu'elle prend pour que la carte
+ * se cadre dans ce qui reste : aucun bouton ne recouvre le terrain.
+ */
+function syncInsets() {
+  if ($('game').hidden) return;
+  const hud = $('hud').getBoundingClientRect();
+  const bar = $('bar').getBoundingClientRect();
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  document.documentElement.style.setProperty('--hud-h', `${Math.round(hud.height)}px`);
+  document.documentElement.style.setProperty('--bar-h', `${Math.round(bar.height)}px`);
+  document.documentElement.style.setProperty('--bar-w', `${Math.round(bar.width)}px`);
+  insets = RAILS.matches ? { l: hud.right + 4, r: W - bar.left + 4, t: 0, b: 0 } : { l: 0, r: 0, t: hud.bottom + 4, b: H - bar.top + 4 };
+  scene?.setInsets(insets);
+  syncCover();
+}
+let insets: Insets = { l: 0, t: 0, r: 0, b: 0 };
+/** Place prise par le panneau ouvert, en plus de l'interface : la carte peut se décaler d'autant. */
+function syncCover() {
+  const el = [$('panel'), $('ai-panel')].find((e) => !e.hidden);
+  if (!el) return scene?.setCover(null);
+  const q = el.getBoundingClientRect();
+  if (BOTTOM_SHEET.matches && !RAILS.matches) scene?.setCover({ l: 0, r: 0, t: 0, b: window.innerHeight - q.top - insets.b });
+  else if (RAILS.matches || q.left > window.innerWidth / 2) scene?.setCover({ l: 0, r: window.innerWidth - q.left - insets.r, t: 0, b: 0 });
+  else scene?.setCover({ l: q.right - insets.l, r: 0, t: 0, b: 0 });
+}
+const layoutWatch = new ResizeObserver(syncInsets);
+for (const id of ['hud', 'bar', 'stage', 'panel', 'ai-panel']) layoutWatch.observe($(id));
 
 /** Compte à rebours du bouton de lancement, avec la prime gagnée si on n'attend pas. */
 function launchNote(s: GameState): string {
@@ -672,20 +793,52 @@ function launchNote(s: GameState): string {
   return `${Math.ceil(s.phaseTimer)} s${bonus > 0 ? ` · +${bonus}` : ''}`;
 }
 
-/** Bandeau de vague : ce qui arrive (icônes et nombres) pendant la préparation, ce qui reste pendant la vague. Un appui ouvre le détail. */
+/**
+ * Bandeau de vague, seul endroit où le jeu parle au joueur : message du moment, sinon le boss, le nombre d'ennemis restants,
+ * ou la prochaine vague pendant la préparation (un appui ouvre le détail).
+ */
 function waveStrip(s: GameState): string {
   const small = SMALL_SCREEN.matches;
   const c = s.contract;
+  if (ticker && performance.now() < ticker.until) return `<div class="strip say ${ticker.cls}"><span>${esc(ticker.text)}</span></div>`;
+  const aiText = s.heroController === 'ai' && role === 'strategist' ? s.ai.message : '';
+  const ai = aiText ? `<em>IA · ${esc(aiText)}</em>` : '';
   if (s.phase === 'wave') {
+    const boss = s.enemies.find((e) => e.hp > 0 && ENEMIES[e.type].boss);
     const n = s.enemies.length + s.toSpawn;
-    return `<div class="strip running"><b>${n}</b> ennemi${n > 1 ? 's' : ''}${c?.accepted ? `<span class="deal ${(s.waveLeaked ?? 0) > 0 ? 'lost' : 'on'}">${CONTRACTS[c.id].name} ${(s.waveLeaked ?? 0) > 0 ? 'manqué' : `+${c.reward}`}</span>` : ''}</div>`;
+    if (waveSeen !== s.wave) waveTotal = 0;
+    waveSeen = s.wave;
+    waveTotal = Math.max(waveTotal, n, 1);
+    const deal = c?.accepted ? `<span class="deal ${(s.waveLeaked ?? 0) > 0 ? 'lost' : 'on'}">${(s.waveLeaked ?? 0) > 0 ? 'Contrat manqué' : `Contrat +${c.reward}`}</span>` : '';
+    if (boss) {
+      return `<div class="strip boss"><div class="line"><b>☠ ${ENEMIES[boss.type].name}</b><span>${boss.shield > 0 ? `◈ ${Math.ceil(boss.shield)} · ` : ''}${Math.ceil(boss.hp)}</span></div>
+        <progress value="${boss.hp}" max="${boss.maxHp}"></progress></div>`;
+    }
+    return `<div class="strip running"><div class="line"><b>${n}</b>&nbsp;ennemi${n > 1 ? 's' : ''}${deal}</div><i class="gauge"><i style="width:${Math.round(100 * (1 - n / waveTotal))}%"></i></i>${ai}</div>`;
   }
-  if (!s.nextWave) return '';
-  const max = small ? 3 : 7;
+  if (!s.nextWave) return '<div class="strip"></div>';
+  if (!s.towers.length && s.wave === 0 && role === 'strategist' && !panel) return '<div class="strip say"><span>Touche un + près de la route pour poser une tourelle</span></div>';
+  const max = RAILS.matches ? 3 : (small ? 3 : 6) - (c ? (small ? 1 : 2) : 0);
   const icons = s.nextWave.groups.slice(0, max).map((g) => `<span class="foe ${ENEMIES[g.type].flies ? 'fly' : ''} ${ENEMIES[g.type].boss ? 'boss' : ''}"><img src="${ART[g.type].url}" alt="${ENEMIES[g.type].name}" />${g.n}</span>`).join('');
   const more = s.nextWave.groups.length - max;
-  const deal = c ? `<span class="deal ${c.accepted ? 'on' : ''}">Contrat${small ? '' : ` +${c.reward}`}${c.accepted ? ' ✓' : ''}</span>` : '';
-  return `<button class="strip ${panel?.kind === 'wave' ? 'on' : ''}" data-act="nextWave" title="Détail de la prochaine vague">${icons}${more > 0 ? `<span class="foe">+${more}</span>` : ''}${deal}</button>`;
+  const deal = c ? `<span class="deal ${c.accepted ? 'on' : ''}">${small ? '' : 'Contrat '}+${c.reward}${c.accepted ? ' ✓' : ''}</span>` : '';
+  return `<button class="strip next ${panel?.kind === 'wave' ? 'on' : ''}" data-act="nextWave" title="Détail de la prochaine vague">${icons}${more > 0 ? `<span class="foe">+${more}</span>` : ''}${deal}</button>`;
+}
+
+/** Bandeau de vague et bouton de lancement. */
+function renderWaveBox(s: GameState) {
+  // En pause, le terrain reste visible : on construit au calme, et le bouton de lancement devient « Reprendre ».
+  if (lobby?.paused && s.phase !== 'over') {
+    return render($('wavebox'), `<div class="strip say pause"><span><b>Pause</b>${role === 'strategist' ? ' · tu peux construire' : ''}</span></div>${role ? `<button class="launch" data-act="resume">${ICON.play}<span>Reprendre</span></button>` : ''}`);
+  }
+  let html = s.phase === 'over' ? '' : waveStrip(s);
+  if (s.phase !== 'wave' && s.phase !== 'over') {
+    const label = `Vague ${s.wave + 1}${isBossWave(s.wave + 1) ? ' ☠' : ''}`;
+    html += role === 'strategist'
+      ? `<button class="launch" data-act="ready">${ICON.play}<span>${label}</span><small class="cd">${launchNote(s)}</small></button>`
+      : `<span class="launch idle"><span>${label}</span><small class="cd">${Math.ceil(s.phaseTimer)} s</small></span>`;
+  }
+  render($('wavebox'), html);
 }
 
 /** Panneau « prochaine vague » : contrat éventuel, puis chaque type d'ennemi avec ce qu'il faut savoir. */
@@ -698,6 +851,8 @@ function wavePanel(s: GameState): string {
     deal = `<div class="contract ${c.accepted ? 'on' : ''}"><div><b>Contrat : ${d.name}</b> <em>+${c.reward}</em></div><small>${d.desc} Prime versée seulement si le Dôme ne perd aucun PV.</small>${
       role === 'strategist' ? `<button data-act="contract" data-id="${c.accepted ? 'no' : 'yes'}" class="${c.accepted ? '' : 'primary'}">${c.accepted ? 'Annuler' : 'Accepter'}</button>` : c.accepted ? '<small>Accepté par le stratège.</small>' : ''}</div>`;
   }
+  const many = (w.leaders ?? 0) > 1;
+  const lead = w.leaders ? `<div class="hint"><b>${many ? `${w.leaders} meneurs` : 'Un meneur'}</b> (chevrons dorés) : ${many ? 'ils accélèrent' : 'il accélère'} les ennemis proches, et sa mort les fait chanceler. Touche ${many ? 'un meneur' : 'le meneur'} pendant la vague pour que toutes les tours le visent.</div>` : '';
   let air = '';
   if (w.groups.some((g) => ENEMIES[g.type].flies) || (c?.accepted && c.id === 'raid')) {
     const guns = s.towers.filter((t) => t.hp > 0 && baseTowerStats(t).damage > 0);
@@ -708,35 +863,30 @@ function wavePanel(s: GameState): string {
     const d = ENEMIES[g.type];
     return `<div class="foe-row ${d.boss ? 'boss' : ''}"><img src="${ART[g.type].url}" alt="" /><div><b>${d.name}</b> ×${g.n}${d.flies ? ' <span class="chip air">vole</span>' : ''}${d.armor ? ' <span class="chip down">armure</span>' : ''}${d.shield ? ' <span class="chip air">bouclier</span>' : ''}<small>${d.desc}</small></div></div>`;
   }).join('');
-  return `<div class="panel-head"><h3>Vague ${w.wave}${isBossWave(w.wave) ? ' · Boss' : ''}</h3><button data-act="close">✕</button></div>${deal}${air}${rows}`;
+  return `<div class="panel-head"><h3>Vague ${w.wave}${isBossWave(w.wave) ? ' · Boss' : ''}</h3><button data-act="close">✕</button></div>${deal}${lead}${air}${rows}`;
 }
 
 function renderBar(s: GameState) {
+  renderWaveBox(s);
+  const tool = (act: string, icon: string, label: string, on = false, badge = '', cls = '') =>
+    `<button class="tool ${cls} ${on ? 'on' : ''}" data-act="${act}" title="${label}">${icon}<span>${label}</span>${badge}</button>`;
+  const pilot = role === 'hero' || (role === 'strategist' && s.heroController === 'ai');
+  render($('skills'), !pilot ? '' : (Object.keys(SKILLS) as SkillId[]).map((id) => {
+    const skill = SKILLS[id];
+    const cd = Math.ceil(s.skills[id]);
+    return `<button class="tool skill" data-act="skill" data-id="${id}" title="${skill.desc} Recharge ${skill.cooldown} s" ${cd || s.hero.respawnIn > 0 ? 'disabled' : ''}>${ICON[id as IconId]}<span>${skill.name}</span><small class="cd">${cd || ''}</small></button>`;
+  }).join(''));
   let html = '';
-  if (role === 'strategist' && SMALL_SCREEN.matches && s.phase !== 'wave' && s.phase !== 'over') {
-    html += `<button class="launch mini-launch" data-act="ready">▶ V${s.wave + 1}${isBossWave(s.wave + 1) ? ' ☠' : ''} <small class="cd">${launchNote(s)}</small></button>`;
+  if (role === 'strategist' && s.heroController === 'ai') html += tool('ai', ICON.ai, 'Ordres', aiPanelOpen, '', 'ai');
+  if (role === 'hero') html += tool('deliver', ICON.base, 'Base') + tool('stop', ICON.stop, 'Stop');
+  if (pilot) {
+    const n = availableHeroUpgrades(s.hero.upgrades).filter((u) => u.cost <= s.scrap).length;
+    html += tool('heroTree', `<img src="${ART.hero.url}" alt="" />`, 'Héros', panel?.kind === 'heroTree', n ? `<i class="dot">${n}</i>` : '');
   }
-  if (role === 'strategist') {
-    if (s.heroController === 'ai') {
-      html += `<button data-act="ai" class="${aiPanelOpen ? 'on' : ''}">${SMALL_SCREEN.matches ? 'IA' : "Piloter l'IA"}</button>`;
-      const n = availableHeroUpgrades(s.hero.upgrades).filter((u) => u.cost <= s.scrap).length;
-      html += `<button data-act="heroTree" class="${panel?.kind === 'heroTree' ? 'on' : ''}">Héros${n ? ` <span class="dot">${n}</span>` : ''}</button>`;
-    }
-  } else if (role === 'hero') {
-    html += `<button data-act="deliver">Rentrer à la base</button><button data-act="stop">Stop</button><button data-act="heroTree">Améliorations</button>`;
-  }
-  if (role === 'hero' || (role === 'strategist' && s.heroController === 'ai')) {
-    const buttons = (Object.keys(SKILLS) as SkillId[]).map(id => {
-      const skill = SKILLS[id];
-      const cd = Math.ceil(s.skills[id]);
-      return `<button data-act="skill" data-id="${id}" title="${skill.desc} Recharge ${skill.cooldown} s" ${cd || s.hero.respawnIn > 0 ? 'disabled' : ''}>${skill.name}<small class="cd">${cd ? cd + 's' : ''}</small></button>`;
-    }).join('');
-    html = `<div class="skills">${buttons}</div>` + html;
-  }
-  if (SMALL_SCREEN.matches && s.phase !== 'over') html = waveStrip(s) + html;
-  if (scene?.canPan() || scene?.zoomedOut()) html += `<button data-act="overview">${SMALL_SCREEN.matches ? (scene.canPan() ? '⤢' : '⤡') : scene.canPan() ? 'Vue d’ensemble' : 'Zoomer'}</button>`;
-  html += `<button data-act="menu" class="${panel?.kind === 'menu' ? 'on' : ''}">Menu</button>`;
-  render($('bar'), html);
+  const near = !!scene?.canPan();
+  html += tool('overview', near ? ICON.zoomOut : ICON.zoomIn, near ? 'Tout voir' : 'Zoom');
+  html += tool('menu', ICON.menu, 'Menu', panel?.kind === 'menu');
+  render($('tools'), html);
 }
 
 const pct = (v: number) => `${Math.round(v * 100)} %`;
@@ -1221,8 +1371,9 @@ function autoPause() {
   if (!state || state.phase === 'over' || !lobby || lobby.paused) return;
   net.send({ m: 'pause', on: true });
 }
-document.addEventListener('visibilitychange', () => document.hidden && autoPause());
-window.addEventListener('blur', autoPause);
+document.addEventListener('visibilitychange', () => (document.hidden ? autoPause() : state && state.phase !== 'over' && keepAwake(true)));
+// Une perte de focus due au passage en plein écran n'est pas un départ.
+window.addEventListener('blur', () => performance.now() - fsChangedAt > 1500 && autoPause());
 window.addEventListener('pagehide', autoPause);
 
 // ---------------------------------------------------------------- appuis fiables sur écran tactile

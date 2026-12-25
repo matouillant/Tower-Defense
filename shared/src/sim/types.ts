@@ -71,6 +71,8 @@ export interface EnemyState {
   dotSrc: number;
   /** Accélération due à un contrat (absent = 1). */
   haste?: number;
+  /** Meneur : accélère les ennemis proches (voir LEADER). */
+  leader?: boolean;
 }
 
 export interface TrapState {
@@ -187,8 +189,10 @@ export interface GameState {
   won: boolean;
   /** Talents du stratège appliqués à la partie. */
   perks: Perks;
+  /** Ennemi désigné par le stratège : toute tour qui peut l'atteindre le vise en priorité. */
+  markedEnemy: number | null;
   /** Composition de la vague à venir, visible pendant la préparation. */
-  nextWave: { wave: number; groups: { type: EnemyTypeId; n: number }[] } | null;
+  nextWave: { wave: number; groups: { type: EnemyTypeId; n: number }[]; leaders?: number } | null;
   /** Contrat proposé pour la vague à venir, ou en cours s'il a été accepté. */
   contract: { id: ContractId; reward: number; accepted: boolean } | null;
   /** Directeur de menace : multiplicateur appliqué aux vagues suivantes (voir THREAT). */
@@ -232,6 +236,7 @@ export type GameEvent =
   | { t: 'blast'; x: number; y: number; radius: number }
   | { t: 'hit'; x: number; y: number; target: 'tower' | 'hero' }
   | { t: 'death'; x: number; y: number; boss: boolean }
+  | { t: 'leader'; x: number; y: number; radius: number }
   | { t: 'ability'; id: AbilityId; x: number; y: number; radius: number }
   | { t: 'msg'; from: 'ia' | 'jeu'; text: string }
   | { t: 'wave'; wave: number; boss: boolean }
@@ -255,7 +260,9 @@ export type StrategistCommand =
   | { c: 'reward'; id: RewardId }
   | { c: 'ready' }
   /** Accepter ou refuser le contrat proposé (pendant la préparation). */
-  | { c: 'contract'; accept: boolean };
+  | { c: 'contract'; accept: boolean }
+  /** Désigner la cible prioritaire (null : laisser les tours choisir). */
+  | { c: 'mark'; enemyId: number | null };
 
 export type HeroCommand =
   | { c: 'skill'; id: SkillId }
