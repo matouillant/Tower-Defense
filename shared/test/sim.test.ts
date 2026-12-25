@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  Game, generateMap, TOWERS, ENEMIES, LEADER, leaderCount, BOSS_POOL, GAME_CONFIG, WAVE_CONFIG, availableUpgrades, towerMaxHp, repairCost,
+  Game, generateMap, TOWERS, ENEMIES, LEADER, leaderCount, MARK_BONUS, THREAT, BOSS_POOL, GAME_CONFIG, WAVE_CONFIG, availableUpgrades, towerMaxHp, repairCost,
   hpMultiplier, isBossWave, dist, inShape, onBeam, heroStats, towerPrice, MISSIONS, missionStars, waveEndBonus, decideHeroTask, TowerTypeId, reviveCost, baseTowerStats, effectiveTowerStats, EnemyTypeId,
 } from '../src/index';
 
@@ -604,13 +604,13 @@ describe('directeur de menace', () => {
     s.waveReach = 0.3;
     s.waveLeaked = 0;
     (g as any).adjustThreat();
-    expect(s.threat).toBeCloseTo(1.14, 5);
+    expect(s.threat).toBeCloseTo(THREAT.upEasy.difficile, 5);
     s.waveReach = 0.7;
     (g as any).adjustThreat();
-    expect(s.threat).toBeCloseTo(1.14 * 1.06, 5);
+    expect(s.threat).toBeCloseTo(THREAT.upEasy.difficile * 1.06, 5);
     s.waveLeaked = 4;
     (g as any).adjustThreat();
-    expect(s.threat).toBeCloseTo(1.14 * 1.06 * (1 - 0.14), 5);
+    expect(s.threat).toBeCloseTo(THREAT.upEasy.difficile * 1.06 * (1 - 0.14), 5);
     s.waveLeaked = 20;
     (g as any).adjustThreat();
     (g as any).adjustThreat();
@@ -812,6 +812,7 @@ describe('meneur et cible prioritaire', () => {
     (game as unknown as Inner).damageEnemy(boss, 1e9, true);
     expect(close.slowFactor).toBe(LEADER.stagger);
     expect(close.slowFor).toBeCloseTo(LEADER.staggerFor);
+    expect(close.hp).toBeCloseTo(close.maxHp * (1 - LEADER.shock));
     expect(game.drainEvents().some((e) => e.t === 'leader')).toBe(true);
   });
 
@@ -834,10 +835,58 @@ describe('meneur et cible prioritaire', () => {
     expect(game.state.markedEnemy).toBeNull();
   });
 
-  it('les meneurs sont annoncés dès la vague prévue, jamais avec un boss', () => {
-    expect([1, 3, 4, 10, 12, 30, 99].map(leaderCount)).toEqual([0, 0, 1, 0, 2, 0, 3]);
+  it('les meneurs sont annoncés dès la vague prévue, y compris dans l’escorte d’un boss', () => {
+    expect([1, 3, 4, 10, 12, 30, 99].map(leaderCount)).toEqual([0, 1, 1, 2, 3, 4, 4]);
     const game = new Game(generateMap(5), 'normal');
     (game as unknown as { planWave: (w: number) => void }).planWave(6);
     expect(game.state.nextWave!.leaders).toBe(1);
+  });
+});
+
+describe('protection du meneur, cible désignée et adaptation', () => {
+  type Inner = { spawn: (e: object, at?: { d: number }) => void; spawnQueue: unknown[]; damageEnemy: (e: object, n: number, p: boolean) => void; planWave: (w: number) => void };
+  const arena = () => {
+    const game = new Game(generateMap(3), 'difficile');
+    game.apply('strategist', { c: 'ready' });
+    game.step(DT);
+    const inner = game as unknown as Inner;
+    inner.spawnQueue = [];
+    game.state.enemies = [];
+    const add = (type: EnemyTypeId, d: number, extra = {}) => {
+      inner.spawn({ type, pathIdx: 0, at: 0, hpMult: 50, ...extra }, { d });
+      return game.state.enemies[game.state.enemies.length - 1];
+    };
+    return { game, inner, add };
+  };
+  it('la troupe d’un meneur encaisse moins, la cible désignée encaisse plus', () => {
+    const { game, inner, add } = arena();
+    const lead = add('grunt', 5, { leader: true });
+    const near = add('grunt', 4);
+    const far = add('grunt', 0);
+    game.state.markedEnemy = lead.id;
+    for (const e of [lead, near, far]) inner.damageEnemy(e, 100, true);
+    expect(near.maxHp - near.hp).toBeCloseTo(100 * (1 - LEADER.guard));
+    expect(far.maxHp - far.hp).toBeCloseTo(100);
+    expect(lead.maxHp - lead.hp).toBeCloseTo(100 * (1 + MARK_BONUS));
+  });
+  it('l’essaim envoie plus de volants à une défense qui ne vise pas le ciel, et prévient', () => {
+    const flyers = (type: TowerTypeId) => {
+      const { game, inner } = arena();
+      game.state.scrap = 1e6;
+      for (let i = 0; i < 6; i++) game.apply('strategist', { c: 'build', slotId: game.map.slots[i].id, type });
+      let n = 0;
+      let warned = false;
+      for (let k = 0; k < 30; k++) {
+        inner.planWave(9);
+        for (const g of game.state.nextWave!.groups) if (ENEMIES[g.type].flies) n += g.n;
+        warned ||= game.state.nextWave!.adapt === 'air';
+      }
+      return { n, warned };
+    };
+    const blind = flyers('canon');
+    const ready = flyers('foudre');
+    expect(blind.n).toBeGreaterThan(ready.n * 1.4);
+    expect(blind.warned).toBe(true);
+    expect(ready.warned).toBe(false);
   });
 });

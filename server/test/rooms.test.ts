@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GAME_CONFIG, ServerMessage, isValidCode } from '@td/shared';
-import { Room, RoomManager } from '../src/rooms';
+import { Room, RoomManager } from '@td/shared';
 
 function fakeSocket() {
   const messages: ServerMessage[] = [];

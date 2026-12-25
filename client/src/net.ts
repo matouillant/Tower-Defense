@@ -1,4 +1,4 @@
-import type { ClientMessage, ServerMessage } from '@td/shared';
+import { GAME_CONFIG, PlayerLink, RoomManager, type ClientMessage, type GameState, type Role, type ServerMessage, type SimSave } from '@td/shared';
 
 const KEY = 'td:session';
 
@@ -25,8 +25,42 @@ export function saveSession(s: Session | null) {
   }
 }
 
+/** Partie solo gardée sur l'appareil : on la retrouve après avoir fermé le jeu. */
+export interface SoloSave {
+  seed: number;
+  role: Role;
+  state: GameState;
+  sim: SimSave;
+}
+const SOLO_KEY = 'td:solo';
+export function loadSolo(): SoloSave | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(SOLO_KEY) ?? 'null') as SoloSave | null;
+    return v?.state && v.sim && v.state.phase !== 'over' ? v : null;
+  } catch {
+    return null;
+  }
+}
+export function saveSolo(v: SoloSave | null) {
+  try {
+    if (v) localStorage.setItem(SOLO_KEY, JSON.stringify(v));
+    else localStorage.removeItem(SOLO_KEY);
+  } catch {
+    /* stockage plein ou indisponible : pas de reprise après fermeture */
+  }
+}
+
 export class Net {
   private ws: WebSocket | null = null;
+  /** Partie solo : le même code que le serveur, exécuté ici. Rien ne passe par le réseau, donc rien ne peut geler à cause de lui. */
+  private local: { link: PlayerLink; timer: number; manager: RoomManager } | null = null;
+  /** Partie solo en cours, pour le banc de test local. */
+  get localGame() {
+    return this.local ? [...this.local.manager.rooms.values()][0]?.game ?? null : null;
+  }
+  get solo() {
+    return this.local !== null;
+  }
   private retry = 0;
   session: Session | null = null;
   onMessage: (msg: ServerMessage) => void = () => {};
@@ -46,8 +80,36 @@ export class Net {
     }, 3000);
   }
 
+  private receive(raw: string) {
+    let msg: ServerMessage;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return; // message illisible : ignoré
+    }
+    try {
+      this.onMessage(msg);
+    } catch (err) {
+      // Une erreur d'affichage ne doit jamais bloquer la réception des messages suivants.
+      console.error(err);
+    }
+  }
+
+  /** Démarre une partie sur place (création ou reprise d'une sauvegarde). */
+  connectLocal(first: ClientMessage) {
+    this.disconnect();
+    const manager = new RoomManager();
+    // Les réponses partent en différé, comme sur un vrai réseau : jamais au milieu du traitement d'un appui.
+    const link = new PlayerLink(manager, { send: (data) => void queueMicrotask(() => this.local?.link === link && this.receive(data)) });
+    const timer = window.setInterval(() => manager.tick(performance.now()), 1000 / GAME_CONFIG.tickRate);
+    this.local = { link, timer, manager };
+    this.onStatus(true);
+    link.receive(first);
+  }
+
   /** Ouvre la connexion et envoie le premier message (création ou arrivée dans une partie). */
   connect(first: ClientMessage) {
+    this.stopLocal();
     this.ws?.close();
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/api/ws`);
@@ -60,18 +122,7 @@ export class Net {
     };
     ws.onmessage = (ev) => {
       this.lastHeard = Date.now();
-      let msg: ServerMessage;
-      try {
-        msg = JSON.parse(ev.data);
-      } catch {
-        return; // message illisible : ignoré
-      }
-      try {
-        this.onMessage(msg);
-      } catch (err) {
-        // Une erreur d'affichage ne doit jamais bloquer la réception des messages suivants.
-        console.error(err);
-      }
+      this.receive(ev.data);
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
@@ -84,7 +135,12 @@ export class Net {
   }
 
   /** Ferme la connexion pour de bon (retour à l'accueil) : pas de reconnexion automatique. */
+  private stopLocal() {
+    if (this.local) clearInterval(this.local.timer);
+    this.local = null;
+  }
   disconnect() {
+    this.stopLocal();
     const ws = this.ws;
     this.ws = null;
     this.session = null;
@@ -92,6 +148,7 @@ export class Net {
   }
 
   send(msg: ClientMessage) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+    if (this.local) this.local.link.receive(structuredClone(msg));
+    else if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 }

@@ -65,26 +65,49 @@ export const ENEMIES: Record<EnemyTypeId, EnemyDef> = {
 };
 
 /**
- * Meneur : un ennemi ordinaire promu, qui accélère sa troupe. Sa mort la fait chanceler et rapporte gros.
- * C'est la cible à désigner aux tours : l'abattre tôt change la vague.
+ * Meneur : un ennemi ordinaire promu, qui accélère et protège sa troupe. Tant qu'il tient, tirer sur les autres est du gâchis ;
+ * quand il tombe, une onde de choc blesse et fige sa troupe. C'est la cible à désigner aux tours.
  */
 export const LEADER = {
-  fromWave: 4,
+  fromWave: 3,
   /** Un meneur de plus toutes les `perWaves` vagues, jusqu'à `max`. */
-  perWaves: 8,
-  max: 3,
+  perWaves: 4,
+  max: 4,
   types: ['grunt', 'runner', 'brute', 'bouclier', 'blinde'] as EnemyTypeId[],
-  hp: 3,
+  hp: 2.6,
   bounty: 3,
   size: 1.22,
   radius: 2.4,
-  /** Accélération des ennemis proches. */
-  haste: 1.35,
-  /** À sa mort, les ennemis proches sont ralentis d'autant, pendant ce temps. */
-  stagger: 0.6,
-  staggerFor: 2,
+  /** Accélération des ennemis proches, et part des dégâts qu'il leur épargne. */
+  haste: 1.2,
+  guard: 0.5,
+  /** À sa mort : part des PV max perdue par les ennemis proches (les boss y échappent), puis ralentissement. */
+  shock: 0.45,
+  stagger: 0.75,
+  staggerFor: 2.5,
 };
-export const leaderCount = (wave: number) => (wave < LEADER.fromWave || wave % WAVE_CONFIG.bossEvery === 0 ? 0 : Math.min(LEADER.max, 1 + Math.floor((wave - LEADER.fromWave) / LEADER.perWaves)));
+export const leaderCount = (wave: number) => (wave < LEADER.fromWave ? 0 : Math.min(LEADER.max, 1 + Math.floor((wave - LEADER.fromWave) / LEADER.perWaves)));
+/** Dégâts supplémentaires subis par la cible désignée : diriger le feu vaut mieux que laisser tirer au hasard. */
+export const MARK_BONUS = 0.5;
+
+/**
+ * L'essaim s'adapte : dès `fromWave`, la composition des vagues penche vers ce que la défense gère le moins bien.
+ * `strength` : poids de cette adaptation selon la difficulté (0 = aucune).
+ */
+export type AdaptId = 'air' | 'armure' | 'nombre' | 'masse';
+export const ADAPT = {
+  fromWave: 5,
+  strength: { normal: 0.5, difficile: 1, cauchemar: 1.3 } as Record<Difficulty, number>,
+  /** Au-delà de ce penchant, le jeu prévient le joueur. */
+  announce: 0.55,
+  text: {
+    air: 'Il a repéré tes tours qui ne visent pas le ciel : davantage de volants.',
+    armure: 'Il a repéré tes petits calibres : davantage de blindages et de boucliers.',
+    nombre: 'Il a repéré tes tirs un par un : davantage de nuées.',
+    masse: 'Il a repéré tes dégâts de zone : davantage de colosses isolés.',
+  } as Record<AdaptId, string>,
+  types: { air: ['guepe', 'frelon'], armure: ['blinde', 'bouclier'], nombre: ['essaim', 'runner'], masse: ['brute', 'golem'] } as Record<AdaptId, EnemyTypeId[]>,
+};
 
 export const BOSS_POOL: EnemyTypeId[] = ['colosse', 'reine', 'sentinelle'];
 
@@ -144,7 +167,7 @@ export const THREAT = {
   /** Hausse quand aucun ennemi n'a dépassé `easyReach` du chemin, puis `okReach`. */
   easyReach: 0.6,
   okReach: 0.85,
-  upEasy: { normal: 1.08, difficile: 1.14, cauchemar: 1.18 } as Record<Difficulty, number>,
+  upEasy: { normal: 1.12, difficile: 1.19, cauchemar: 1.24 } as Record<Difficulty, number>,
   upOk: { normal: 1.03, difficile: 1.06, cauchemar: 1.09 } as Record<Difficulty, number>,
   /** Baisse par point de PV perdu par la base pendant la vague. */
   downPerLeak: 0.035,

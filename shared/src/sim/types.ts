@@ -1,4 +1,4 @@
-import type { Difficulty, EnemyTypeId } from '../config/enemies';
+import type { AdaptId, Difficulty, EnemyTypeId } from '../config/enemies';
 import type { AbilityId, RewardId, SkillId, ModuleId } from '../config/game';
 import type { TowerTypeId } from '../config/towers';
 import type { TrapTypeId } from '../config/traps';
@@ -71,7 +71,7 @@ export interface EnemyState {
   dotSrc: number;
   /** Accélération due à un contrat (absent = 1). */
   haste?: number;
-  /** Meneur : accélère les ennemis proches (voir LEADER). */
+  /** Meneur : accélère et protège les ennemis proches (voir LEADER). */
   leader?: boolean;
 }
 
@@ -192,7 +192,7 @@ export interface GameState {
   /** Ennemi désigné par le stratège : toute tour qui peut l'atteindre le vise en priorité. */
   markedEnemy: number | null;
   /** Composition de la vague à venir, visible pendant la préparation. */
-  nextWave: { wave: number; groups: { type: EnemyTypeId; n: number }[]; leaders?: number } | null;
+  nextWave: { wave: number; groups: { type: EnemyTypeId; n: number }[]; leaders?: number; adapt?: AdaptId } | null;
   /** Contrat proposé pour la vague à venir, ou en cours s'il a été accepté. */
   contract: { id: ContractId; reward: number; accepted: boolean } | null;
   /** Directeur de menace : multiplicateur appliqué aux vagues suivantes (voir THREAT). */

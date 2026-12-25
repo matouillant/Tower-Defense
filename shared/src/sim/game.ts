@@ -2,6 +2,9 @@ import {
   BOSS_POOL,
   ENEMIES,
   LEADER,
+  ADAPT,
+  type AdaptId,
+  MARK_BONUS,
   leaderCount,
   EnemyTypeId,
   WAVE_CONFIG,
@@ -37,6 +40,7 @@ import { cleanPerks, missionById, MissionId, Perks, rank, towerPrice, trapPrice 
 import type { GameMap, Vec2 } from '../map/types';
 import { Rng } from '../rng';
 import { decideHeroTask } from './ai';
+import type { TowerStats } from '../config/towers';
 import { baseTowerStats, bestFacing, dist, inShape, onBeam, effectiveTowerStats, heroStats, towerMaxHp } from './stats';
 import type {
   Command,
@@ -281,7 +285,9 @@ export class Game {
     for (const e of this.plan) count.set(e.type, (count.get(e.type) ?? 0) + 1);
     // Boss d'abord, puis du plus coûteux au plus commun : les menaces se lisent en premier.
     const groups = [...count].map(([type, n]) => ({ type, n })).sort((a, b) => Number(!!ENEMIES[b.type].boss) - Number(!!ENEMIES[a.type].boss) || ENEMIES[b.type].cost - ENEMIES[a.type].cost);
-    s.nextWave = { wave, groups, leaders: this.plan.filter((e) => e.leader).length };
+    const [adapt, lean] = this.weakSpot();
+    const warn = wave >= ADAPT.fromWave && lean >= ADAPT.announce && groups.some((q) => ADAPT.types[adapt].includes(q.type));
+    s.nextWave = { wave, groups, leaders: this.plan.filter((e) => e.leader).length, ...(warn ? { adapt } : {}) };
     s.contract = null;
     if (offersContract(wave)) {
       const id = this.rng.pick(Object.keys(CONTRACTS) as ContractId[]);
@@ -356,7 +362,13 @@ export class Game {
     const boss = isBossWave(wave);
     const threat = this.state.threat ?? 1;
     const total = waveBudget(wave) * (boss ? cfg.bossEscortBudget : 1) * DIFFICULTIES[this.state.difficulty ?? 'difficile'].budget * Math.pow(threat, THREAT.budgetShare);
-    const pool = (Object.values(ENEMIES)).filter((e) => !e.boss && e.fromWave <= wave);
+    let pool = (Object.values(ENEMIES)).filter((e) => !e.boss && e.fromWave <= wave);
+    // L'essaim s'adapte : les types que la défense gère mal sortent plus souvent.
+    if (wave >= ADAPT.fromWave) {
+      const k = ADAPT.strength[this.state.difficulty ?? 'difficile'];
+      for (const [id, lean] of Object.entries(this.leanings()) as [AdaptId, number][])
+        pool = pool.map((e) => (ADAPT.types[id].includes(e.id) ? { ...e, weight: (e.weight ?? 1) * (1 + 1.5 * k * lean * lean) } : e));
+    }
     const minCost = Math.min(...pool.map((e) => e.cost));
     const picks: EnemyTypeId[] = [];
     let budget = total;
@@ -391,6 +403,22 @@ export class Game {
       queue.sort((a, b) => a.at - b.at);
     }
     return queue;
+  }
+
+  /** Penchants de la défense (0 à 1) : part des tours au sol seulement, à petit calibre, à cible unique, ou à dégâts de zone. */
+  private leanings(): Record<AdaptId, number> {
+    const guns = this.state.towers.filter((t) => t.hp > 0).map((t) => baseTowerStats(t)).filter((b) => b.damage > 0);
+    const share = (f: (b: TowerStats) => boolean) => (guns.length < 3 ? 0 : guns.filter(f).length / guns.length);
+    const area = (b: TowerStats) => b.splash > 0 || b.chain > 0 || b.shape !== 'circle';
+    return {
+      air: share((b) => !b.hitsAir),
+      armure: share((b) => b.damage < 20 && !b.pierceShield),
+      nombre: share((b) => !area(b)),
+      masse: share(area),
+    };
+  }
+  private weakSpot(): [AdaptId, number] {
+    return (Object.entries(this.leanings()) as [AdaptId, number][]).sort((a, b) => b[1] - a[1])[0];
   }
 
   /** Tirage pondéré : les ennemis communs reviennent plus souvent que les spécialistes. */
@@ -668,6 +696,9 @@ export class Game {
   private damageEnemy(e: EnemyState, amount: number, pierce: boolean, src: TowerState | string = 'competence') {
     if (e.hp <= 0) return;
     if ((e.frozenUntil ?? 0) > this.state.time && this.state.modules.includes('zero')) amount *= 1.3;
+    // Cible désignée : elle encaisse plus. Troupe d'un meneur : elle encaisse moins tant qu'il tient.
+    if (e.id === this.state.markedEnemy) amount *= 1 + MARK_BONUS;
+    if (!e.leader && src !== 'choc' && this.state.enemies.some((q) => q.leader && q.hp > 0 && dist(q.x, q.y, e.x, e.y) <= LEADER.radius)) amount *= 1 - LEADER.guard;
     const before = e.hp;
     const armor = ENEMIES[e.type].armor;
     if (armor && !pierce) amount = Math.max(amount * 0.25, amount - armor);
@@ -697,6 +728,7 @@ export class Game {
           o.slowFactor = LEADER.stagger;
           o.slowFor = Math.max(o.slowFor, LEADER.staggerFor);
         }
+        if (!ENEMIES[o.type].boss && !o.leader) this.damageEnemy(o, o.maxHp * LEADER.shock, true, 'choc');
       }
     }
     if (src !== 'boom' && s.modules.includes('boom') && this.rng.chance(0.15)) {

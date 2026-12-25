@@ -1,4 +1,3 @@
-import { randomBytes, randomInt } from 'node:crypto';
 import {
   CODE_ALPHABET,
   CODE_LENGTH,
@@ -21,8 +20,15 @@ import {
   SlotStatus,
   generateMap,
   hashSeed,
+  isValidCode,
+  normalizeCode,
   roleOfCommand,
-} from '@td/shared';
+} from './index';
+
+/** Hasard cryptographique, disponible à l'identique dans Node et dans le navigateur. */
+const cryptoApi = (globalThis as unknown as { crypto: { getRandomValues<T extends Uint8Array | Uint32Array>(a: T): T } }).crypto;
+const randomInt = (max: number) => cryptoApi.getRandomValues(new Uint32Array(1))[0] % max;
+export const newToken = () => [...cryptoApi.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 /** Une connexion, vue par les salons. Abstraite pour pouvoir tester sans réseau. */
 export interface Socket {
@@ -153,7 +159,7 @@ export class Room {
       if (client.role && this.slots[client.role] !== client.token) client.role = null;
     } else {
       if (this.clients.size >= MAX_CLIENTS_PER_ROOM) return 'Cette partie est complète.';
-      client = { token: randomBytes(16).toString('hex'), name, socket, role: null, disconnectedAt: 0, away: false, speed: 1 };
+      client = { token: newToken(), name, socket, role: null, disconnectedAt: 0, away: false, speed: 1 };
       this.clients.set(client.token, client);
     }
     if (!client.role) {
@@ -415,5 +421,78 @@ export class RoomManager {
       room.tick(now, dt);
       if (room.isExpired(now)) this.rooms.delete(room.code);
     }
+  }
+}
+
+/**
+ * Dialogue avec un joueur : création, arrivée, reprise, puis commandes. Le même code sert au serveur (à travers un WebSocket)
+ * et au navigateur, où une partie solo tourne sur place, sans réseau.
+ */
+export class PlayerLink {
+  private room: Room | null = null;
+  private client: Exclude<ReturnType<Room['join']>, string> | null = null;
+  constructor(private manager: RoomManager, private socket: Socket) {}
+
+  private reply(msg: ServerMessage) {
+    this.socket.send(JSON.stringify(msg));
+  }
+
+  receive(msg: ClientMessage) {
+    const { manager, socket } = this;
+    if (!msg || typeof msg !== 'object' || typeof msg.m !== 'string') return;
+    if (msg.m === 'create' || msg.m === 'join') {
+      if (this.client) return;
+      const name = String(msg.name ?? '').trim().slice(0, 20) || 'Joueur';
+      let target: Room | string | undefined;
+      if (msg.m === 'create') target = manager.create(typeof msg.seed === 'string' ? msg.seed : undefined);
+      else {
+        const code = normalizeCode(String(msg.code ?? ''));
+        target = isValidCode(code) ? manager.rooms.get(code) : undefined;
+        if (!target) return this.reply({ m: 'error', text: 'Aucune partie avec ce code.', code: 'noroom' });
+      }
+      if (typeof target === 'string') return this.reply({ m: 'error', text: target });
+      const joined = target.join(socket, name, msg.m === 'join' && typeof msg.token === 'string' ? msg.token : undefined);
+      if (typeof joined === 'string') return this.reply({ m: 'error', text: joined });
+      this.room = target;
+      this.client = joined;
+      return;
+    }
+    if (msg.m === 'restore') {
+      if (this.client) return;
+      const code = normalizeCode(String(msg.code ?? ''));
+      const token = String(msg.token ?? '');
+      if (!isValidCode(code) || !/^[0-9a-f]{32}$/.test(token) || !msg.state || !msg.sim || !Number.isFinite(msg.seed)) return this.reply({ m: 'error', text: 'Reprise impossible.' });
+      const name = String(msg.name ?? '').trim().slice(0, 20) || 'Joueur';
+      let target = manager.rooms.get(code);
+      if (!target) {
+        const made = manager.recreate(code, msg.seed);
+        if (typeof made === 'string') return this.reply({ m: 'error', text: made });
+        try {
+          made.restoreGame(msg.state, msg.sim, !!msg.paused, name);
+        } catch {
+          manager.rooms.delete(code);
+          return this.reply({ m: 'error', text: 'Reprise impossible.' });
+        }
+        target = made;
+      }
+      const joined = target.adopt(socket, name, token, msg.role === 'strategist' || msg.role === 'hero' ? msg.role : null);
+      if (typeof joined === 'string') return this.reply({ m: 'error', text: joined });
+      this.room = target;
+      this.client = joined;
+      return;
+    }
+    if (msg.m === 'ping') return this.reply({ m: 'pong', t: msg.t });
+    if (msg.m === 'leave') {
+      if (this.room && this.client) this.room.leave(this.client);
+      this.room = null;
+      this.client = null;
+      return;
+    }
+    if (this.room && this.client) this.room.handle(this.client, msg);
+  }
+
+  close() {
+    // Si le joueur s'est déjà reconnecté avec une autre connexion, on ne touche à rien.
+    if (this.room && this.client && this.client.socket === this.socket) this.room.disconnect(this.client, Date.now());
   }
 }

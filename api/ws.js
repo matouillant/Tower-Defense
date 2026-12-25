@@ -2284,7 +2284,7 @@ var require_websocket = __commonJS({
     var net = require("net");
     var querystring = require("querystring");
     var tls = require("tls");
-    var { randomBytes: randomBytes2, createHash } = require("crypto");
+    var { randomBytes, createHash } = require("crypto");
     var { Duplex, Readable } = require("stream");
     var { URL } = require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2834,7 +2834,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes2(16).toString("base64");
+      const key = randomBytes(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -4343,22 +4343,38 @@ var ENEMIES = {
   sentinelle: { id: "sentinelle", name: "Sentinelle", desc: "Boss : armur\xE9e, canon \xE0 tr\xE8s longue port\xE9e, s\u2019arr\xEAte pour tirer.", hp: 1300, shield: 0, speed: 0.4, attack: 26, attackRange: 5.2, attackCooldown: 2.4, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, armor: 6, halts: true, size: 1.85 }
 };
 var LEADER = {
-  fromWave: 4,
+  fromWave: 3,
   /** Un meneur de plus toutes les `perWaves` vagues, jusqu'à `max`. */
-  perWaves: 8,
-  max: 3,
+  perWaves: 4,
+  max: 4,
   types: ["grunt", "runner", "brute", "bouclier", "blinde"],
-  hp: 3,
+  hp: 2.6,
   bounty: 3,
   size: 1.22,
   radius: 2.4,
-  /** Accélération des ennemis proches. */
-  haste: 1.35,
-  /** À sa mort, les ennemis proches sont ralentis d'autant, pendant ce temps. */
-  stagger: 0.6,
-  staggerFor: 2
+  /** Accélération des ennemis proches, et part des dégâts qu'il leur épargne. */
+  haste: 1.2,
+  guard: 0.5,
+  /** À sa mort : part des PV max perdue par les ennemis proches (les boss y échappent), puis ralentissement. */
+  shock: 0.45,
+  stagger: 0.75,
+  staggerFor: 2.5
 };
-var leaderCount = (wave) => wave < LEADER.fromWave || wave % WAVE_CONFIG.bossEvery === 0 ? 0 : Math.min(LEADER.max, 1 + Math.floor((wave - LEADER.fromWave) / LEADER.perWaves));
+var leaderCount = (wave) => wave < LEADER.fromWave ? 0 : Math.min(LEADER.max, 1 + Math.floor((wave - LEADER.fromWave) / LEADER.perWaves));
+var MARK_BONUS = 0.5;
+var ADAPT = {
+  fromWave: 5,
+  strength: { normal: 0.5, difficile: 1, cauchemar: 1.3 },
+  /** Au-delà de ce penchant, le jeu prévient le joueur. */
+  announce: 0.55,
+  text: {
+    air: "Il a rep\xE9r\xE9 tes tours qui ne visent pas le ciel : davantage de volants.",
+    armure: "Il a rep\xE9r\xE9 tes petits calibres : davantage de blindages et de boucliers.",
+    nombre: "Il a rep\xE9r\xE9 tes tirs un par un : davantage de nu\xE9es.",
+    masse: "Il a rep\xE9r\xE9 tes d\xE9g\xE2ts de zone : davantage de colosses isol\xE9s."
+  },
+  types: { air: ["guepe", "frelon"], armure: ["blinde", "bouclier"], nombre: ["essaim", "runner"], masse: ["brute", "golem"] }
+};
 var BOSS_POOL = ["colosse", "reine", "sentinelle"];
 var WAVE_CONFIG = {
   /** Un boss toutes les X vagues. */
@@ -4404,7 +4420,7 @@ var THREAT = {
   /** Hausse quand aucun ennemi n'a dépassé `easyReach` du chemin, puis `okReach`. */
   easyReach: 0.6,
   okReach: 0.85,
-  upEasy: { normal: 1.08, difficile: 1.14, cauchemar: 1.18 },
+  upEasy: { normal: 1.12, difficile: 1.19, cauchemar: 1.24 },
   upOk: { normal: 1.03, difficile: 1.06, cauchemar: 1.09 },
   /** Baisse par point de PV perdu par la base pendant la vague. */
   downPerLeak: 0.035,
@@ -5017,7 +5033,9 @@ var Game = class _Game {
     const count = /* @__PURE__ */ new Map();
     for (const e of this.plan) count.set(e.type, (count.get(e.type) ?? 0) + 1);
     const groups = [...count].map(([type, n]) => ({ type, n })).sort((a, b) => Number(!!ENEMIES[b.type].boss) - Number(!!ENEMIES[a.type].boss) || ENEMIES[b.type].cost - ENEMIES[a.type].cost);
-    s.nextWave = { wave, groups, leaders: this.plan.filter((e) => e.leader).length };
+    const [adapt, lean] = this.weakSpot();
+    const warn = wave >= ADAPT.fromWave && lean >= ADAPT.announce && groups.some((q) => ADAPT.types[adapt].includes(q.type));
+    s.nextWave = { wave, groups, leaders: this.plan.filter((e) => e.leader).length, ...warn ? { adapt } : {} };
     s.contract = null;
     if (offersContract(wave)) {
       const id = this.rng.pick(Object.keys(CONTRACTS));
@@ -5087,7 +5105,12 @@ var Game = class _Game {
     const boss = isBossWave(wave);
     const threat = this.state.threat ?? 1;
     const total = waveBudget(wave) * (boss ? cfg.bossEscortBudget : 1) * DIFFICULTIES[this.state.difficulty ?? "difficile"].budget * Math.pow(threat, THREAT.budgetShare);
-    const pool = Object.values(ENEMIES).filter((e) => !e.boss && e.fromWave <= wave);
+    let pool = Object.values(ENEMIES).filter((e) => !e.boss && e.fromWave <= wave);
+    if (wave >= ADAPT.fromWave) {
+      const k = ADAPT.strength[this.state.difficulty ?? "difficile"];
+      for (const [id, lean] of Object.entries(this.leanings()))
+        pool = pool.map((e) => ADAPT.types[id].includes(e.id) ? { ...e, weight: (e.weight ?? 1) * (1 + 1.5 * k * lean * lean) } : e);
+    }
     const minCost = Math.min(...pool.map((e) => e.cost));
     const picks = [];
     let budget = total;
@@ -5120,6 +5143,21 @@ var Game = class _Game {
       queue.sort((a, b) => a.at - b.at);
     }
     return queue;
+  }
+  /** Penchants de la défense (0 à 1) : part des tours au sol seulement, à petit calibre, à cible unique, ou à dégâts de zone. */
+  leanings() {
+    const guns = this.state.towers.filter((t) => t.hp > 0).map((t) => baseTowerStats(t)).filter((b) => b.damage > 0);
+    const share = (f) => guns.length < 3 ? 0 : guns.filter(f).length / guns.length;
+    const area = (b) => b.splash > 0 || b.chain > 0 || b.shape !== "circle";
+    return {
+      air: share((b) => !b.hitsAir),
+      armure: share((b) => b.damage < 20 && !b.pierceShield),
+      nombre: share((b) => !area(b)),
+      masse: share(area)
+    };
+  }
+  weakSpot() {
+    return Object.entries(this.leanings()).sort((a, b) => b[1] - a[1])[0];
   }
   /** Tirage pondéré : les ennemis communs reviennent plus souvent que les spécialistes. */
   pickWeighted(list) {
@@ -5375,6 +5413,8 @@ var Game = class _Game {
   damageEnemy(e, amount, pierce, src = "competence") {
     if (e.hp <= 0) return;
     if ((e.frozenUntil ?? 0) > this.state.time && this.state.modules.includes("zero")) amount *= 1.3;
+    if (e.id === this.state.markedEnemy) amount *= 1 + MARK_BONUS;
+    if (!e.leader && src !== "choc" && this.state.enemies.some((q) => q.leader && q.hp > 0 && dist(q.x, q.y, e.x, e.y) <= LEADER.radius)) amount *= 1 - LEADER.guard;
     const before = e.hp;
     const armor = ENEMIES[e.type].armor;
     if (armor && !pierce) amount = Math.max(amount * 0.25, amount - armor);
@@ -5403,6 +5443,7 @@ var Game = class _Game {
           o.slowFactor = LEADER.stagger;
           o.slowFor = Math.max(o.slowFor, LEADER.staggerFor);
         }
+        if (!ENEMIES[o.type].boss && !o.leader) this.damageEnemy(o, o.maxHp * LEADER.shock, true, "choc");
       }
     }
     if (src !== "boom" && s.modules.includes("boom") && this.rng.chance(0.15)) {
@@ -6176,8 +6217,10 @@ var Game = class _Game {
   }
 };
 
-// server/src/rooms.ts
-var import_node_crypto = require("node:crypto");
+// shared/src/room.ts
+var cryptoApi = globalThis.crypto;
+var randomInt = (max) => cryptoApi.getRandomValues(new Uint32Array(1))[0] % max;
+var newToken = () => [...cryptoApi.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 var ROLES = ["strategist", "hero"];
 var ROOM_IDLE_MS = 10 * 60 * 1e3;
 var AWAY_AFTER_MS = 3e3;
@@ -6273,7 +6316,7 @@ var Room = class {
       if (client.role && this.slots[client.role] !== client.token) client.role = null;
     } else {
       if (this.clients.size >= MAX_CLIENTS_PER_ROOM) return "Cette partie est compl\xE8te.";
-      client = { token: (0, import_node_crypto.randomBytes)(16).toString("hex"), name, socket, role: null, disconnectedAt: 0, away: false, speed: 1 };
+      client = { token: newToken(), name, socket, role: null, disconnectedAt: 0, away: false, speed: 1 };
       this.clients.set(client.token, client);
     }
     if (!client.role) {
@@ -6362,7 +6405,7 @@ var Room = class {
         if (!this.game || !client.role) return;
         const over = this.game.state.phase === "over";
         if (!over && client.role !== "strategist") return this.send(client, { m: "error", text: "Seul le strat\xE8ge peut relancer une partie en cours." });
-        if (!this.mission) this.map = generateMap(msg.sameMap ? this.map.requestedSeed : (0, import_node_crypto.randomInt)(2 ** 32));
+        if (!this.mission) this.map = generateMap(msg.sameMap ? this.map.requestedSeed : randomInt(2 ** 32));
         this.begin();
         return;
       }
@@ -6484,7 +6527,7 @@ var RoomManager = class {
   newCode() {
     for (; ; ) {
       let code = "";
-      for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[(0, import_node_crypto.randomInt)(CODE_ALPHABET.length)];
+      for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
       if (!this.rooms.has(code)) return code;
     }
   }
@@ -6499,7 +6542,7 @@ var RoomManager = class {
   create(seedInput) {
     if (this.rooms.size >= MAX_ROOMS) return "Le serveur est plein, r\xE9essaie plus tard.";
     const text = (seedInput ?? "").trim().slice(0, 40);
-    const seed = text === "" ? (0, import_node_crypto.randomInt)(2 ** 32) : /^\d{1,10}$/.test(text) ? Number(text) >>> 0 : hashSeed(text);
+    const seed = text === "" ? randomInt(2 ** 32) : /^\d{1,10}$/.test(text) ? Number(text) >>> 0 : hashSeed(text);
     const room = new Room(this.newCode(), seed);
     this.rooms.set(room.code, room);
     return room;
@@ -6515,16 +6558,80 @@ var RoomManager = class {
     }
   }
 };
+var PlayerLink = class {
+  constructor(manager2, socket) {
+    this.manager = manager2;
+    this.socket = socket;
+  }
+  room = null;
+  client = null;
+  reply(msg) {
+    this.socket.send(JSON.stringify(msg));
+  }
+  receive(msg) {
+    const { manager: manager2, socket } = this;
+    if (!msg || typeof msg !== "object" || typeof msg.m !== "string") return;
+    if (msg.m === "create" || msg.m === "join") {
+      if (this.client) return;
+      const name = String(msg.name ?? "").trim().slice(0, 20) || "Joueur";
+      let target;
+      if (msg.m === "create") target = manager2.create(typeof msg.seed === "string" ? msg.seed : void 0);
+      else {
+        const code = normalizeCode(String(msg.code ?? ""));
+        target = isValidCode(code) ? manager2.rooms.get(code) : void 0;
+        if (!target) return this.reply({ m: "error", text: "Aucune partie avec ce code.", code: "noroom" });
+      }
+      if (typeof target === "string") return this.reply({ m: "error", text: target });
+      const joined = target.join(socket, name, msg.m === "join" && typeof msg.token === "string" ? msg.token : void 0);
+      if (typeof joined === "string") return this.reply({ m: "error", text: joined });
+      this.room = target;
+      this.client = joined;
+      return;
+    }
+    if (msg.m === "restore") {
+      if (this.client) return;
+      const code = normalizeCode(String(msg.code ?? ""));
+      const token = String(msg.token ?? "");
+      if (!isValidCode(code) || !/^[0-9a-f]{32}$/.test(token) || !msg.state || !msg.sim || !Number.isFinite(msg.seed)) return this.reply({ m: "error", text: "Reprise impossible." });
+      const name = String(msg.name ?? "").trim().slice(0, 20) || "Joueur";
+      let target = manager2.rooms.get(code);
+      if (!target) {
+        const made = manager2.recreate(code, msg.seed);
+        if (typeof made === "string") return this.reply({ m: "error", text: made });
+        try {
+          made.restoreGame(msg.state, msg.sim, !!msg.paused, name);
+        } catch {
+          manager2.rooms.delete(code);
+          return this.reply({ m: "error", text: "Reprise impossible." });
+        }
+        target = made;
+      }
+      const joined = target.adopt(socket, name, token, msg.role === "strategist" || msg.role === "hero" ? msg.role : null);
+      if (typeof joined === "string") return this.reply({ m: "error", text: joined });
+      this.room = target;
+      this.client = joined;
+      return;
+    }
+    if (msg.m === "ping") return this.reply({ m: "pong", t: msg.t });
+    if (msg.m === "leave") {
+      if (this.room && this.client) this.room.leave(this.client);
+      this.room = null;
+      this.client = null;
+      return;
+    }
+    if (this.room && this.client) this.room.handle(this.client, msg);
+  }
+  close() {
+    if (this.room && this.client && this.client.socket === this.socket) this.room.disconnect(this.client, Date.now());
+  }
+};
 
 // server/src/ws.ts
 var WS_MAX_PAYLOAD = 512 * 1024;
 function attachGame(wss) {
   const manager2 = new RoomManager();
   wss.on("connection", (ws) => {
-    let room = null;
-    let client = null;
-    const socket = { send: (data) => ws.readyState === import_websocket.default.OPEN && ws.send(data) };
-    const reply = (msg) => socket.send(JSON.stringify(msg));
+    const link = new PlayerLink(manager2, { send: (data) => ws.readyState === import_websocket.default.OPEN && ws.send(data) });
     let budget = 60;
     const refill = setInterval(() => budget = 60, 1e3);
     ws.on("message", (raw) => {
@@ -6535,60 +6642,11 @@ function attachGame(wss) {
       } catch {
         return;
       }
-      if (!msg || typeof msg !== "object" || typeof msg.m !== "string") return;
-      if (msg.m === "create" || msg.m === "join") {
-        if (client) return;
-        const name = String(msg.name ?? "").trim().slice(0, 20) || "Joueur";
-        let target;
-        if (msg.m === "create") target = manager2.create(typeof msg.seed === "string" ? msg.seed : void 0);
-        else {
-          const code = normalizeCode(String(msg.code ?? ""));
-          target = isValidCode(code) ? manager2.rooms.get(code) : void 0;
-          if (!target) return reply({ m: "error", text: "Aucune partie avec ce code.", code: "noroom" });
-        }
-        if (typeof target === "string") return reply({ m: "error", text: target });
-        const joined = target.join(socket, name, msg.m === "join" && typeof msg.token === "string" ? msg.token : void 0);
-        if (typeof joined === "string") return reply({ m: "error", text: joined });
-        room = target;
-        client = joined;
-        return;
-      }
-      if (msg.m === "restore") {
-        if (client) return;
-        const code = normalizeCode(String(msg.code ?? ""));
-        const token = String(msg.token ?? "");
-        if (!isValidCode(code) || !/^[0-9a-f]{32}$/.test(token) || !msg.state || !msg.sim || !Number.isFinite(msg.seed)) return reply({ m: "error", text: "Reprise impossible." });
-        const name = String(msg.name ?? "").trim().slice(0, 20) || "Joueur";
-        let target = manager2.rooms.get(code);
-        if (!target) {
-          const made = manager2.recreate(code, msg.seed);
-          if (typeof made === "string") return reply({ m: "error", text: made });
-          try {
-            made.restoreGame(msg.state, msg.sim, !!msg.paused, name);
-          } catch {
-            manager2.rooms.delete(code);
-            return reply({ m: "error", text: "Reprise impossible." });
-          }
-          target = made;
-        }
-        const joined = target.adopt(socket, name, token, msg.role === "strategist" || msg.role === "hero" ? msg.role : null);
-        if (typeof joined === "string") return reply({ m: "error", text: joined });
-        room = target;
-        client = joined;
-        return;
-      }
-      if (msg.m === "ping") return reply({ m: "pong", t: msg.t });
-      if (msg.m === "leave") {
-        if (room && client) room.leave(client);
-        room = null;
-        client = null;
-        return;
-      }
-      if (room && client) room.handle(client, msg);
+      link.receive(msg);
     });
     ws.on("close", () => {
       clearInterval(refill);
-      if (room && client && client.socket === socket) room.disconnect(client, Date.now());
+      link.close();
     });
     ws.on("error", () => ws.close());
   });

@@ -14,3 +14,4 @@ export * from './protocol';
 export * from './sim/stats';
 export * from './sim/game';
 export * from './sim/ai';
+export * from './room';

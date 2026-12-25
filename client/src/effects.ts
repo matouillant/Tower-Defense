@@ -18,6 +18,7 @@ export function saveFxQuality(q: FxQuality) {
   }
 }
 
+type Label = Phaser.GameObjects.Text | Phaser.GameObjects.BitmapText;
 type Emitter = Phaser.GameObjects.Particles.ParticleEmitter;
 
 /**
@@ -33,12 +34,14 @@ export class Effects {
   private flakes!: Emitter;
   private glints!: Emitter;
   private dust!: Emitter;
-  private numbers: Phaser.GameObjects.Text[] = [];
-  private live: { txt: Phaser.GameObjects.Text; vy: number; life: number; max: number }[] = [];
+  private numbers: Phaser.GameObjects.BitmapText[] = [];
+  private words: Phaser.GameObjects.Text[] = [];
+  private live: { txt: Label; vy: number; life: number; max: number }[] = [];
   private lastShake = 0;
 
   constructor(private scene: Phaser.Scene) {
     this.makeTextures();
+    this.makeDigits();
     const add = (tex: string, cfg: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig, depth: number) =>
       scene.add.particles(0, 0, tex, { emitting: false, ...cfg }).setDepth(depth);
     // Étincelles d'impact : rapides, brillantes, en mode additif.
@@ -110,11 +113,45 @@ export class Effects {
     if (this.live.length > (this.quality === 'high' ? 24 : 10)) return;
     // Pas d'empilement illisible : un seul chiffre à la fois dans un même coin de carte.
     if (this.live.some((n) => Math.abs(n.txt.x - x) < 34 && Math.abs(n.txt.y - y) < 30)) return;
-    const txt =
-      this.numbers.pop() ??
-      this.scene.add.text(0, 0, '', { fontFamily: 'Exo 2, system-ui, sans-serif', fontStyle: '800', fontSize: '22px', stroke: '#0d1220', strokeThickness: 5 }).setOrigin(0.5).setDepth(7000);
-    txt.setText(value).setColor(color).setPosition(x + (Math.random() - 0.5) * 14, y).setAlpha(1).setVisible(true).setScale(big ? 1.35 : 0.9);
+    // Les nombres (très fréquents) utilisent une planche de chiffres déjà prête : écrire un texte recrée une image à chaque fois.
+    const digits = /^[+-]?\d+$/.test(value);
+    let txt: Label;
+    if (digits) {
+      const b = this.numbers.pop() ?? this.scene.add.bitmapText(0, 0, 'chiffres', '', 21).setOrigin(0.5).setDepth(7000);
+      b.setText(value).setTint(Phaser.Display.Color.HexStringToColor(color).color);
+      txt = b;
+    } else {
+      const t = this.words.pop() ?? this.scene.add.text(0, 0, '', { fontFamily: 'Exo 2, system-ui, sans-serif', fontStyle: '800', fontSize: '22px', stroke: '#0d1220', strokeThickness: 5 }).setOrigin(0.5).setDepth(7000);
+      t.setText(value).setColor(color);
+      txt = t;
+    }
+    txt.setPosition(x + (Math.random() - 0.5) * 14, y).setAlpha(1).setVisible(true).setScale(big ? 1.35 : 0.9);
     this.live.push({ txt, vy: -48 - Math.random() * 20, life: 0.75, max: 0.75 });
+  }
+
+  /** Planche de chiffres blancs cerclés de sombre, dessinée une fois ; la couleur est appliquée à l'affichage. */
+  private makeDigits() {
+    const scene = this.scene;
+    if (scene.cache.bitmapFont.exists('chiffres')) return;
+    const chars = '0123456789+-';
+    const w = 32, h = 48;
+    const tex = scene.textures.createCanvas('chiffres', 512, 64)!;
+    const c = tex.getContext();
+    c.font = "800 38px 'Exo 2', system-ui, sans-serif";
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.lineJoin = 'round';
+    c.lineWidth = 8;
+    c.strokeStyle = '#0d1220';
+    c.fillStyle = '#ffffff';
+    [...chars].forEach((ch, i) => {
+      c.strokeText(ch, i * w + w / 2, h / 2);
+      c.fillText(ch, i * w + w / 2, h / 2);
+    });
+    tex.refresh();
+    const data = Phaser.GameObjects.RetroFont.Parse(scene, { image: 'chiffres', width: w, height: h, chars, charsPerRow: chars.length, 'offset.x': 0, 'offset.y': 0, 'spacing.x': 0, 'spacing.y': 0, lineSpacing: 0 });
+    for (const ch of Object.values((data as unknown as { data: { chars: Record<string, { xAdvance: number }> } }).data.chars)) ch.xAdvance = 23;
+    scene.cache.bitmapFont.add('chiffres', data);
   }
 
   update(dt: number) {
@@ -126,7 +163,8 @@ export class Effects {
       n.txt.setAlpha(Math.min(1, n.life / (n.max * 0.5)));
       if (n.life <= 0) {
         n.txt.setVisible(false);
-        this.numbers.push(n.txt);
+        if (n.txt instanceof Phaser.GameObjects.BitmapText) this.numbers.push(n.txt);
+        else this.words.push(n.txt);
         this.live.splice(i, 1);
       }
     }

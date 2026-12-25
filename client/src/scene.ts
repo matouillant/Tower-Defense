@@ -8,8 +8,10 @@ import { flipEvent, flipMap, flipState } from './flip';
 export const TILE = 48;
 /** En dessous de cette taille de case (pixels CSS), la vue d'ensemble n'est plus jouable : on démarre zoomé. */
 const MIN_TILE = 17;
-/** Densité d'écran prise en compte (plafonnée pour les performances) : l'image reste nette sur téléphone. */
-const DPR = Math.min(2.5, window.devicePixelRatio || 1);
+/** Écran tactile : téléphone ou tablette, au processeur graphique modeste. */
+const TOUCH = window.matchMedia('(pointer: coarse)').matches;
+/** Densité d'écran rendue. Plafonnée, et abaissée en cours de jeu si l'appareil peine (voir `watchFps`). */
+let DPR = Math.min(2, window.devicePixelRatio || 1);
 
 export type Tap =
   | { kind: 'tower'; id: number }
@@ -74,6 +76,9 @@ const laneOf = (e: { id: number; type: EnemyTypeId }) => {
   return k * (d.flies ? 0.45 : Math.max(0, 0.36 - d.size * 0.17));
 };
 
+/** Rayon « physique » d'un ennemi à l'écran, pour écarter ceux qui se chevauchent. */
+const bodyOf = (type: EnemyTypeId) => ENEMIES[type].size * 0.36;
+
 /** Marges de l'écran occupées par l'interface, en pixels CSS. */
 export interface Insets { l: number; t: number; r: number; b: number }
 const NO_INSETS: Insets = { l: 0, t: 0, r: 0, b: 0 };
@@ -123,11 +128,16 @@ export class GameScene extends Phaser.Scene {
   private spawnedAt = new Map<number, number>();
   private enemyHeading = new Map<number, number>();
   /** Avancement du cycle d'animation de chaque ennemi (en cycles), et celui des chenilles du héros. */
+  /** Décalage d'affichage de chaque ennemi par rapport à l'axe de la route (en cases), mis à jour par `spreadCrowd`. */
+  private crowd = new Map<number, { x: number; y: number }>();
   private enemyCycle = new Map<number, number>();
   private heroCycle = 0;
   /** Fluidité mesurée : si le téléphone peine, l'éclat est coupé tout seul. */
   private slowFor = 0;
-  private saver = false;
+  /** Paliers d'économie déjà appliqués : 1 = sans éclat, 2 = résolution réduite, 3 = effets réduits. */
+  private saver = TOUCH ? 1 : 0;
+  /** Fourni par createGame : change la densité du canvas. */
+  setDensity: (d: number) => void = () => {};
   private lastBaseHp = -1;
   private dustClock = 0;
   private bloom: Phaser.FX.Bloom | null = null;
@@ -151,7 +161,6 @@ export class GameScene extends Phaser.Scene {
     return Phaser.Math.Clamp(1 + (31 - (this.zoom * TILE) / DPR) * 0.032, 1, 1.35);
   }
   private terrain: Phaser.GameObjects.Image | null = null;
-  private terrainHi = false;
   private cx = 0;
   private cy = 0;
   private userZoomed = false;
@@ -177,6 +186,34 @@ export class GameScene extends Phaser.Scene {
     this.enemyHp.clear();
     this.spawnedAt.clear();
     this.lastBaseHp = -1;
+  }
+
+  /** Bataille de démonstration derrière le menu : pas d'aides de jeu à l'écran. */
+  demo = false;
+  /** Cette carte est-elle déjà dessinée ? (Rien à recalculer : la partie démarre sans attente.) */
+  shows(map: GameMap) {
+    return this.ready && !!this.source && this.source.requestedSeed === map.requestedSeed;
+  }
+  /** Retire les unités en gardant le décor. */
+  clearUnits() {
+    for (const v of this.towers.values()) {
+      v.base.destroy();
+      v.head?.destroy();
+    }
+    for (const m of [this.enemies, this.pickups]) {
+      for (const img of m.values()) img.destroy();
+      m.clear();
+    }
+    this.towers.clear();
+    this.enemyHeading.clear();
+    this.enemyCycle.clear();
+    this.crowd.clear();
+    this.hero?.destroy();
+    this.hero = null;
+    this.lastRaw = null;
+    this.userZoomed = false;
+    this.reset();
+    this.layout(true);
   }
 
   setMap(map: GameMap) {
@@ -493,16 +530,14 @@ export class GameScene extends Phaser.Scene {
     const cells = (fn: (x: number, y: number, i: number) => void) => {
       for (let y = 0; y < m.height; y++) for (let x = 0; x < W; x++) fn(x, y, y * W + x);
     };
-    // Décor dessiné une fois à haute résolution (net en zoom) et en résolution réduite (net en vue d'ensemble).
-    for (const key of ['terrain_hi', 'terrain_lo']) if (this.textures.exists(key)) this.textures.remove(key);
+    // Décor dessiné une seule fois, à la finesse utile et pas plus : c'est l'opération la plus lourde du jeu.
+    if (this.textures.exists('terrain')) this.textures.remove('terrain');
     const fullW = W * TILE + TERRAIN_PAD * 2;
     const fullH = m.height * TILE + TERRAIN_PAD * 2;
     const maxTex = Math.min(4096, (this.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer).getMaxTextureSize?.() ?? 4096);
-    const hiScale = Math.min(1.8 * DPR, maxTex / Math.max(fullW, fullH));
-    this.textures.addCanvas('terrain_hi', bakeTerrain(m, TILE, hiScale));
-    this.textures.addCanvas('terrain_lo', bakeTerrain(m, TILE, Math.min(hiScale, 1.1)));
-    this.terrain = this.add.image(-TERRAIN_PAD, -TERRAIN_PAD, 'terrain_lo').setOrigin(0, 0).setDisplaySize(fullW, fullH).setDepth(0);
-    this.terrainHi = false;
+    const scale = Math.min(TOUCH ? 1.35 : 1.9, maxTex / Math.max(fullW, fullH));
+    this.textures.addCanvas('terrain', bakeTerrain(m, TILE, scale));
+    this.terrain = this.add.image(-TERRAIN_PAD, -TERRAIN_PAD, 'terrain').setOrigin(0, 0).setDisplaySize(fullW, fullH).setDepth(0);
     const biome = biomeOf(m);
     this.cameras.main.setBackgroundColor(biome.edge);
 
@@ -591,14 +626,82 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Moins de 38 images par seconde pendant 1,5 s : on allège d'un cran, du plus coûteux au plus visible. */
+  private watchFps(dt: number, deltaMs: number) {
+    if (this.saver >= 3) return;
+    this.slowFor = deltaMs > 26 && deltaMs < 400 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 2);
+    if (this.slowFor < 1.5) return;
+    this.slowFor = -2; // le temps que le nouveau réglage fasse effet
+    this.saver++;
+    if (this.saver === 1) this.applyFxQuality();
+    else if (this.saver === 2) this.setDensity(Math.max(1.25, DPR * 0.7));
+    else if (this.effects) this.effects.quality = 'low';
+  }
+
   /** Éclat (bloom) sur les tirs et explosions : uniquement en qualité élevée et en WebGL. */
   applyFxQuality() {
     if (!this.fxg || !this.effects) return;
-    const want = !this.saver && this.effects.quality === 'high' && this.game.renderer.type === Phaser.WEBGL;
+    const want = this.saver === 0 && this.effects.quality === 'high' && this.game.renderer.type === Phaser.WEBGL;
     if (want && !this.bloom) this.bloom = this.fxg.postFX?.addBloom(0xffffff, 1, 1, 1.1, 1.25) ?? null;
     else if (!want && this.bloom) {
       this.fxg.postFX?.remove(this.bloom);
       this.bloom = null;
+    }
+  }
+
+  /**
+   * Écarte les ennemis qui se chevauchent, dans la largeur de la route. Purement visuel : la simulation garde leur vraie position,
+   * et les tirs visent l'ennemi là où il est dessiné. Les plus gros bougent le moins.
+   */
+  private spreadCrowd(list: { id: number; type: EnemyTypeId; x: number; y: number }[], dt: number) {
+    const k = this.unitScale;
+    const items = list.map((e) => {
+      let o = this.crowd.get(e.id);
+      const h = this.enemyHeading.get(e.id) ?? 0;
+      const lane = laneOf(e);
+      const home = { x: -Math.sin(h) * lane, y: Math.cos(h) * lane };
+      if (!o) this.crowd.set(e.id, (o = { ...home }));
+      return { e, o, h, home, r: bodyOf(e.type) * k, air: !!ENEMIES[e.type].flies };
+    });
+    const pull = Math.min(1, dt * 2.5);
+    for (const a of items) {
+      a.o.x += (a.home.x - a.o.x) * pull;
+      a.o.y += (a.home.y - a.o.y) * pull;
+    }
+    const push = Math.min(0.5, dt * 9);
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j];
+        if (a.air !== b.air) continue;
+        let dx = b.e.x + b.o.x - a.e.x - a.o.x;
+        let dy = b.e.y + b.o.y - a.e.y - a.o.y;
+        const min = a.r + b.r;
+        if (Math.abs(dx) >= min || Math.abs(dy) >= min) continue;
+        let d = Math.hypot(dx, dy);
+        if (d >= min) continue;
+        if (d < 0.02) {
+          const ang = (a.e.id * 2.4 + b.e.id) % 6.283;
+          dx = Math.cos(ang) * 0.02;
+          dy = Math.sin(ang) * 0.02;
+          d = 0.02;
+        }
+        const f = ((min - d) / d) * push;
+        const wa = b.r / min;
+        a.o.x -= dx * f * wa;
+        a.o.y -= dy * f * wa;
+        b.o.x += dx * f * (1 - wa);
+        b.o.y += dy * f * (1 - wa);
+      }
+    }
+    for (const a of items) {
+      // Dans le repère de la marche : un peu de large, davantage en long, pour rester sur la route.
+      const c = Math.cos(a.h), n = Math.sin(a.h);
+      const wide = a.air ? 0.9 : Math.max(0.1, 0.62 - a.r);
+      const long = Phaser.Math.Clamp(a.o.x * c + a.o.y * n, -0.6, 0.6);
+      const side = Phaser.Math.Clamp(-a.o.x * n + a.o.y * c, -wide, wide);
+      a.o.x = long * c - side * n;
+      a.o.y = long * n + side * c;
     }
   }
 
@@ -620,9 +723,9 @@ export class GameScene extends Phaser.Scene {
         // Le tir vise l'ennemi là où il est affiché (dans son couloir), pas l'axe de la route.
         const hit = e.kind === 'baliste' ? undefined : state.enemies.find((q) => Math.abs(q.x - e.tx) < 0.12 && Math.abs(q.y - e.ty) < 0.12);
         if (hit) {
-          const dir = this.enemyHeading.get(hit.id) ?? 0;
-          e.tx -= Math.sin(dir) * laneOf(hit);
-          e.ty += Math.cos(dir) * laneOf(hit);
+          const o = this.crowd.get(hit.id);
+          e.tx += o?.x ?? 0;
+          e.ty += o?.y ?? 0;
         }
         // Le projectile est purement visuel : il part de la tête de la tourelle vers la cible.
         // La foudre et le rayon sont des traits continus un peu plus longs ; les autres tirs sont des projectiles rapides.
@@ -875,14 +978,7 @@ export class GameScene extends Phaser.Scene {
     const a = A === B ? 1 : Math.min(1, Math.max(0, (renderAt - A.at) / (B.at - A.at)));
     const dt = deltaMs / 1000;
     this.effects?.update(dt);
-    // Moins de 35 images par seconde pendant 3 s : on coupe l'éclat, l'effet le plus coûteux.
-    if (!this.saver) {
-      this.slowFor = deltaMs > 28 && deltaMs < 500 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 2);
-      if (this.slowFor > 3) {
-        this.saver = true;
-        this.applyFxQuality();
-      }
-    }
+    this.watchFps(dt, deltaMs);
     this.updateAmbience(performance.now() / 1000, dt);
     if (this.lastBaseHp >= 0 && B.state.baseHp < this.lastBaseHp && this.map) {
       // La base encaisse : tremblement, étincelles rouges et perte affichée.
@@ -917,18 +1013,10 @@ export class GameScene extends Phaser.Scene {
       this.cy += (px(s.hero.y) - this.cy) * 0.08;
       this.applyCamera();
     }
-    if (this.terrain) {
-      const wantHi = this.zoom > 1.25;
-      if (wantHi !== this.terrainHi) {
-        const { displayWidth, displayHeight } = this.terrain;
-        this.terrain.setTexture(wantHi ? 'terrain_hi' : 'terrain_lo').setDisplaySize(displayWidth, displayHeight);
-        this.terrainHi = wantHi;
-      }
-    }
     const lerp = (from: number | undefined, to: number) => (from === undefined ? to : from + (to - from) * a);
 
     // Rien n'est encore construit : les emplacements respirent, pour montrer où poser la première tourelle.
-    if (!s.towers.length && s.phase !== 'over' && this.selectedSlot === null) {
+    if (!this.demo && !s.towers.length && s.phase !== 'over' && this.selectedSlot === null) {
       const k = (t * 0.7) % 1;
       for (const sl of this.map.slots) g.lineStyle(3, 0xffffff, 0.75 * (1 - k)).strokeCircle(px(sl.x), px(sl.y), 18 + k * 15);
     }
@@ -1055,6 +1143,9 @@ export class GameScene extends Phaser.Scene {
     // ---- ennemis
     const prevEnemies = new Map(this.prev?.enemies.map((e) => [e.id, e]));
     const seenEnemies = new Set<number>();
+    this.spreadCrowd(s.enemies, dt);
+    // Mêlée : on garde l'essentiel (qui est qui, qui est dangereux) et on tait le détail (petites barres, petits chiffres, auras).
+    const melee = s.enemies.length > 14;
     for (const e of s.enemies) {
       seenEnemies.add(e.id);
       const p = prevEnemies.get(e.id);
@@ -1075,9 +1166,9 @@ export class GameScene extends Phaser.Scene {
       let heading = this.enemyHeading.get(e.id) ?? img.rotation;
       if (p && Math.hypot(e.x - p.x, e.y - p.y) > 0.001) heading = Phaser.Math.Angle.RotateTo(heading, Math.atan2(e.y - p.y, e.x - p.x), dt * 9);
       this.enemyHeading.set(e.id, heading);
-      const lane = laneOf(e) * TILE;
-      const x = axisX - Math.sin(heading) * lane;
-      const y = axisY + Math.cos(heading) * lane;
+      const off = this.crowd.get(e.id)!;
+      const x = axisX + off.x * TILE;
+      const y = axisY + off.y * TILE;
       const hover = HOVERS.has(e.type);
       const walker = !hover;
       const halted = !p || Math.hypot(e.x - p.x, e.y - p.y) < 0.001;
@@ -1091,13 +1182,15 @@ export class GameScene extends Phaser.Scene {
       // Aura : rouge pulsée pour les boss ; halo d'élite dont l'intensité suit la menace.
       const under = this.under!;
       if ((e.lockedUntil ?? 0) > s.time) g.lineStyle(3, 0x7cfbff).strokeCircle(x, y, size * 0.56);
-      if ((e.markedUntil ?? 0) > s.time) g.lineStyle(2, 0xff7878).strokeRect(x - size * 0.38, y - size * 0.38, size * 0.76, size * 0.76);
+      if ((e.markedUntil ?? 0) > s.time && !melee) g.lineStyle(2, 0xff7878, 0.8).strokeCircle(x, y, size * 0.5);
       // Ombre au sol, toujours du même côté : décalée et plus petite quand l'unité vole.
       const high = edef.flies ? size * 0.62 + Math.sin(t * 3 + e.id) * 2.5 : hover ? size * 0.2 : 0;
       const sw = size * (edef.flies ? 0.62 : hover ? 0.72 : 0.8);
       (edef.flies ? this.shadows! : under)
         .fillStyle(0x05070f, 0.16).fillEllipse(x + 3 + high * 0.55, y + 5 + high, sw * 1.18, sw * 1.05)
         .fillStyle(0x05070f, 0.24).fillEllipse(x + 3 + high * 0.55, y + 5 + high, sw * 0.9, sw * 0.8);
+      // Halo clair sous chaque unité : la silhouette se détache de la route, même dans un paquet.
+      if (!edef.flies && !boss) under.fillStyle(0xdfe9ff, 0.2).fillCircle(x, y, size * 0.47);
       if (boss) under.fillStyle(0xff3b3b, 0.16 + 0.08 * Math.sin(t * 4)).fillCircle(x, y, size * 0.75);
       else if ((s.threat ?? 1) >= 1.3) under.fillStyle(0xff4d6d, Math.min(0.22, ((s.threat ?? 1) - 1.2) * 0.25)).fillCircle(x, y, size * 0.55);
       // Effets d'état : givre sur les ralentis, braises sur les brûlés.
@@ -1126,17 +1219,17 @@ export class GameScene extends Phaser.Scene {
       }
       hpTrack.hp = total;
       if (hpTrack.acc > 0 && t - hpTrack.accAt > 0.45) {
-        if (hpTrack.acc >= Math.max(12, e.maxHp * 0.12)) this.effects?.number(x, y - size * 0.5, String(Math.round(hpTrack.acc)), boss ? '#ffd84a' : '#ffffff', hpTrack.acc >= 100);
+        if (hpTrack.acc >= Math.max(12, e.maxHp * (melee && !boss && !e.leader ? 0.6 : 0.12))) this.effects?.number(x, y - size * 0.5, String(Math.round(hpTrack.acc)), boss ? '#ffd84a' : '#ffffff', hpTrack.acc >= 100);
         hpTrack.acc = 0;
         hpTrack.accAt = t;
       }
       hpTrack.flash -= dt;
       const squash = hpTrack.flash > 0 ? 0.88 : 1;
-      img.setPosition(x, y).setDisplaySize(size * pop * (1 + wob * 0.03) * (2 - squash), size * pop * (1 - wob * 0.04) * squash).setDepth(edef.flies ? 145 : boss ? 141 : 140);
+      img.setPosition(x, y).setDisplaySize(size * pop * (1 + wob * 0.03) * (2 - squash), size * pop * (1 - wob * 0.04) * squash).setDepth((edef.flies ? 145 : 140) + (e.id === s.markedEnemy ? 2 : e.leader ? 1.5 : boss ? 0 : 1.2 - edef.size * 0.6));
       if (hpTrack.flash > 0) img.setTintFill(0xffffff);
       else if (e.slowFor > 0) img.setTint(0x9fdcff);
       else img.clearTint();
-      if (edef.heals) this.under!.fillStyle(0x7dffc0, 0.05).fillCircle(x, y, edef.heals.radius * TILE).lineStyle(1.5, 0x7dffc0, 0.18).strokeCircle(x, y, edef.heals.radius * TILE);
+      if (edef.heals && !melee) this.under!.fillStyle(0x7dffc0, 0.05).fillCircle(x, y, edef.heals.radius * TILE).lineStyle(1.5, 0x7dffc0, 0.18).strokeCircle(x, y, edef.heals.radius * TILE);
       if (e.shield > 0) {
         g.fillStyle(0x8be6ff, 0.12).fillCircle(x, y, size * 0.56);
         g.lineStyle(2, 0xd8f6ff, 0.8).strokeCircle(x, y, size * 0.6);
@@ -1145,7 +1238,7 @@ export class GameScene extends Phaser.Scene {
         // Meneur : zone d'influence dorée au sol et chevron de commandement au-dessus de lui.
         under.fillStyle(0xffd84a, 0.07).fillCircle(x, y, LEADER.radius * TILE);
         under.lineStyle(2, 0xffd84a, 0.4).strokeCircle(x, y, LEADER.radius * TILE * (0.96 + 0.04 * Math.sin(t * 5)));
-        const cy = y - size * 0.66 - 13 * this.unitScale - Math.abs(Math.sin(t * 4)) * 3;
+        const cy = y - size * 0.66 - 4 * this.unitScale - Math.abs(Math.sin(t * 4)) * 3;
         const w = 8 * this.unitScale;
         for (const [o, col] of [[2.5, INK], [0, 0xffd84a]] as const)
           for (const dy of [0, -w * 0.75]) g.fillStyle(col, 1).fillTriangle(x - w - o, cy + dy - o, x + w + o, cy + dy - o, x, cy + dy + w * 0.7 + o);
@@ -1165,7 +1258,7 @@ export class GameScene extends Phaser.Scene {
         g.fillStyle(0xffe066).fillTriangle(x - 2.5, fy + 5, x + 2.5, fy + 5, x, fy - 2);
       }
       if (boss) this.bar(g, x, y - size * 0.66, TILE * 1.6, 8, e.hp / e.maxHp, 0xff5d5d);
-      else if (e.hp < e.maxHp) this.bar(g, x, y - size * 0.66, TILE * 0.6, 5, e.hp / e.maxHp, 0xff5d5d);
+      else if (e.hp < e.maxHp && (!melee || e.leader || e.id === s.markedEnemy || edef.size > 1)) this.bar(g, x, y - size * 0.66, TILE * 0.6, 5, e.hp / e.maxHp, 0xff5d5d);
     }
     for (const [id, img] of this.enemies) {
       if (seenEnemies.has(id)) continue;
@@ -1175,6 +1268,7 @@ export class GameScene extends Phaser.Scene {
       this.spawnedAt.delete(id);
       this.enemyHeading.delete(id);
       this.enemyCycle.delete(id);
+      this.crowd.delete(id);
     }
 
     // ---- ressources au sol
@@ -1393,10 +1487,20 @@ export function createGame(parent: HTMLElement, map: GameMap) {
     // donc sur tous les écrans haute densité (téléphones), et tout s'affiche en gros pixels.
     render: { pixelArt: false, antialias: true, antialiasGL: true, mipmapFilter: 'LINEAR_MIPMAP_LINEAR', roundPixels: false },
   });
+  let cssW = Math.max(1, rect.width);
+  let cssH = Math.max(1, rect.height);
+  scene.setDensity = (d) => {
+    DPR = d;
+    game.scale.setZoom(1 / DPR);
+    lastW = lastH = 0;
+    resize(cssW, cssH);
+  };
   /** À appeler quand la zone de jeu change de taille (en pixels CSS). */
   let lastW = 0;
   let lastH = 0;
   const resize = (width: number, height: number) => {
+    cssW = width;
+    cssH = height;
     // Tailles entières, et on ignore les variations infimes : redimensionner le canvas l'efface (flash).
     const w = Math.floor(width * DPR);
     const h = Math.floor(height * DPR);
