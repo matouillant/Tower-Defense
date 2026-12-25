@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
-import { SKILLS, synergyLinks, ABILITIES, AbilityId, ENEMIES, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
-import { ART, HEADLESS_TOWERS, tierKey } from './art';
+import { SKILLS, synergyLinks, ABILITIES, AbilityId, ENEMIES, EnemyTypeId, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
+import { ART, FRAMES, FRAME_SIZE, HEADLESS_TOWERS, SHEETS, tierKey } from './art';
 import { TERRAIN_PAD, bakeTerrain, biomeOf } from './terrain';
 import { Effects } from './effects';
 
@@ -8,7 +8,7 @@ export const TILE = 48;
 /** Taille minimale d'une case à l'écran, en pixels CSS, pour rester confortable au doigt. */
 const MIN_TILE = 34;
 /** Densité d'écran prise en compte (plafonnée pour les performances) : l'image reste nette sur téléphone. */
-const DPR = Math.min(2, window.devicePixelRatio || 1);
+const DPR = Math.min(2.5, window.devicePixelRatio || 1);
 
 export type Tap =
   | { kind: 'tower'; id: number }
@@ -20,6 +20,16 @@ export type Tap =
   | { kind: 'ground'; x: number; y: number };
 
 const INK = 0x2a2344;
+/** Façon de bouger : `rate` = cycles d'animation par case parcourue (au pas) ou par seconde (vol, moteurs). */
+const GAIT: Partial<Record<EnemyTypeId, { by: 'step' | 'time'; rate: number }>> = {
+  grunt: { by: 'step', rate: 1.5 }, bouclier: { by: 'step', rate: 1.5 }, artilleur: { by: 'step', rate: 1.6 }, sapeur: { by: 'step', rate: 1.3 },
+  brute: { by: 'step', rate: 2.6 }, blinde: { by: 'step', rate: 2.4 }, golem: { by: 'step', rate: 0.9 },
+  colosse: { by: 'step', rate: 0.75 }, sentinelle: { by: 'step', rate: 0.75 },
+  runner: { by: 'time', rate: 2.4 }, essaim: { by: 'time', rate: 3 }, reine: { by: 'time', rate: 1.6 }, soigneur: { by: 'time', rate: 0.5 },
+  guepe: { by: 'time', rate: 3.4 }, frelon: { by: 'time', rate: 2.6 },
+};
+/** Planent au-dessus de la route, même s'ils la suivent : ni dandinement, ni ombre collée. */
+const HOVERS = new Set<EnemyTypeId>(['runner', 'essaim', 'reine', 'soigneur', 'guepe', 'frelon']);
 /** Couleur d'identité de chaque tourelle (socle) et couleurs des trois voies d'amélioration. */
 const TOWER_COLOR: Record<TowerTypeId, number> = { canon: 0xff7a3c, givre: 0x4fd8ff, baliste: 0xb46bff, foudre: 0xd6a8ff, laser: 0xff4d8d, relais: 0x3fe39a, depot: 0xffc93c };
 const BRANCH_COLOR = [0xff5d5d, 0x35e0ff, 0xffd84a];
@@ -52,6 +62,16 @@ interface Fx {
   pts?: number[];
 }
 
+/**
+ * Couloir d'affichage d'un ennemi, en cases de part et d'autre de l'axe : ils occupent la largeur de la route au lieu de se superposer.
+ * Purement visuel : la simulation garde l'axe. Les plus gros restent au centre.
+ */
+const laneOf = (e: { id: number; type: EnemyTypeId }) => {
+  const d = ENEMIES[e.type];
+  const k = ((e.id * 0.618034) % 1) * 2 - 1;
+  return k * (d.flies ? 0.45 : Math.max(0, 0.36 - d.size * 0.17));
+};
+
 /** Centre d'une case, en unités du monde. Les coordonnées de la simulation sont en cases. */
 const px = (v: number) => (v + 0.5) * TILE;
 
@@ -69,6 +89,8 @@ export class GameScene extends Phaser.Scene {
   private ui: Phaser.GameObjects.Graphics | null = null;
   /** Calque sous les tourelles : socles colorés et anneaux de niveau. */
   private under: Phaser.GameObjects.Graphics | null = null;
+  /** Ombres des volants, projetées par-dessus les tourelles. */
+  private shadows: Phaser.GameObjects.Graphics | null = null;
   private fxg: Phaser.GameObjects.Graphics | null = null;
   private fx: Fx[] = [];
   private towers = new Map<number, TowerView>();
@@ -83,6 +105,12 @@ export class GameScene extends Phaser.Scene {
   private enemyHp = new Map<number, { hp: number; flash: number; acc: number; accAt: number }>();
   private spawnedAt = new Map<number, number>();
   private enemyHeading = new Map<number, number>();
+  /** Avancement du cycle d'animation de chaque ennemi (en cycles), et celui des chenilles du héros. */
+  private enemyCycle = new Map<number, number>();
+  private heroCycle = 0;
+  /** Fluidité mesurée : si le téléphone peine, l'éclat est coupé tout seul. */
+  private slowFor = 0;
+  private saver = false;
   private lastBaseHp = -1;
   private dustClock = 0;
   private bloom: Phaser.FX.Bloom | null = null;
@@ -110,7 +138,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   preload() {
-    for (const [key, art] of Object.entries(ART)) this.load.svg(key, art.url, { width: art.size, height: art.size });
+    for (const [key, art] of Object.entries(ART)) if (!SHEETS[key]) this.load.svg(key, art.url, { width: art.size, height: art.size });
+    for (const [key, url] of Object.entries(SHEETS)) this.load.svg(key, url, { width: FRAME_SIZE * 4, height: FRAME_SIZE * 2 });
   }
 
   /** Efface la sélection et les effets en cours (nouvelle partie, retour à l'accueil). */
@@ -134,6 +163,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
+    for (const key of Object.keys(SHEETS)) {
+      const tex = this.textures.get(key);
+      for (let i = 0; i < FRAMES; i++) tex.add(i, 0, (i % 4) * FRAME_SIZE, Math.floor(i / 4) * FRAME_SIZE, FRAME_SIZE, FRAME_SIZE);
+    }
     this.ready = true;
     if (this.map) this.drawStatic();
     this.setupGestures();
@@ -374,6 +407,7 @@ export class GameScene extends Phaser.Scene {
     this.sprite('base', m.base.x, m.base.y, 1.9).setDepth(101);
 
     this.under = this.add.graphics().setDepth(105);
+    this.shadows = this.add.graphics().setDepth(138);
     this.ui = this.add.graphics().setDepth(5000);
     this.fxg = this.add.graphics().setDepth(6000);
     // Recréés à chaque partie : les objets précédents ont été détruits avec la scène.
@@ -449,7 +483,7 @@ export class GameScene extends Phaser.Scene {
   /** Éclat (bloom) sur les tirs et explosions : uniquement en qualité élevée et en WebGL. */
   applyFxQuality() {
     if (!this.fxg || !this.effects) return;
-    const want = this.effects.quality === 'high' && this.game.renderer.type === Phaser.WEBGL;
+    const want = !this.saver && this.effects.quality === 'high' && this.game.renderer.type === Phaser.WEBGL;
     if (want && !this.bloom) this.bloom = this.fxg.postFX?.addBloom(0xffffff, 1, 1, 1.1, 1.25) ?? null;
     else if (!want && this.bloom) {
       this.fxg.postFX?.remove(this.bloom);
@@ -472,9 +506,18 @@ export class GameScene extends Phaser.Scene {
         this.effects?.number(px(e.x), px(e.y) - TILE * 0.6, e.label, '#baffff');
         if (e.radius > 1) this.effects?.explosion(px(e.x), px(e.y), e.radius * TILE, color);
       } else if (e.t === 'shot') {
+        // Le tir vise l'ennemi là où il est affiché (dans son couloir), pas l'axe de la route.
+        const hit = e.kind === 'baliste' ? undefined : state.enemies.find((q) => Math.abs(q.x - e.tx) < 0.12 && Math.abs(q.y - e.ty) < 0.12);
+        if (hit) {
+          const dir = this.enemyHeading.get(hit.id) ?? 0;
+          e.tx -= Math.sin(dir) * laneOf(hit);
+          e.ty += Math.cos(dir) * laneOf(hit);
+        }
         // Le projectile est purement visuel : il part de la tête de la tourelle vers la cible.
         // La foudre et le rayon sont des traits continus un peu plus longs ; les autres tirs sont des projectiles rapides.
         const life = e.kind === 'foudre' ? 0.2 : e.kind === 'laser' ? 0.13 : 0.14;
+        // Un seul rayon par laser : le nouveau remplace l'ancien, au lieu de s'empiler en trait épais.
+        if (e.kind === 'laser') this.fx = this.fx.filter((q) => q.tower !== 'laser' || q.x1 !== e.fx || q.y1 !== e.fy - HEAD_LIFT);
         this.fx.push({ kind: 'shot', tower: e.kind, x1: e.fx, y1: e.fy - HEAD_LIFT, x2: e.tx, y2: e.ty, r: 0, color: SHOT_COLOR[e.kind], life, max: life, splash: e.splash, pts: e.chain, seed: (e.fx * 31 + e.fy * 17 + e.tx * 7 + e.ty * 3) | 0 });
         for (const [id, view] of this.towers) {
           const t = state.towers.find((q) => q.id === id);
@@ -715,6 +758,14 @@ export class GameScene extends Phaser.Scene {
     const a = A === B ? 1 : Math.min(1, Math.max(0, (renderAt - A.at) / (B.at - A.at)));
     const dt = deltaMs / 1000;
     this.effects?.update(dt);
+    // Moins de 35 images par seconde pendant 3 s : on coupe l'éclat, l'effet le plus coûteux.
+    if (!this.saver) {
+      this.slowFor = deltaMs > 28 && deltaMs < 500 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 2);
+      if (this.slowFor > 3) {
+        this.saver = true;
+        this.applyFxQuality();
+      }
+    }
     this.updateAmbience(performance.now() / 1000, dt);
     if (this.lastBaseHp >= 0 && B.state.baseHp < this.lastBaseHp && this.map) {
       // La base encaisse : tremblement, étincelles rouges et perte affichée.
@@ -726,6 +777,7 @@ export class GameScene extends Phaser.Scene {
     const t = time / 1000;
     g.clear();
     this.under?.clear();
+    this.shadows?.clear();
     f.clear();
     this.drawDome(s, t);
     if (this.camTarget) {
@@ -874,13 +926,13 @@ export class GameScene extends Phaser.Scene {
     for (const e of s.enemies) {
       seenEnemies.add(e.id);
       const p = prevEnemies.get(e.id);
-      const x = px(lerp(p?.x, e.x));
-      const y = px(lerp(p?.y, e.y));
+      const axisX = px(lerp(p?.x, e.x));
+      const axisY = px(lerp(p?.y, e.y));
       const edef = ENEMIES[e.type];
       const size = edef.size * TILE;
       let img = this.enemies.get(e.id);
       if (!img) {
-        img = this.add.image(x, y, e.type).setOrigin(0.5, 0.5);
+        img = this.add.image(axisX, axisY, e.type, 0).setOrigin(0.5, 0.5);
         if (p) img.setRotation(Math.atan2(e.y - p.y, e.x - p.x));
         this.enemies.set(e.id, img);
       }
@@ -891,21 +943,29 @@ export class GameScene extends Phaser.Scene {
       let heading = this.enemyHeading.get(e.id) ?? img.rotation;
       if (p && Math.hypot(e.x - p.x, e.y - p.y) > 0.001) heading = Phaser.Math.Angle.RotateTo(heading, Math.atan2(e.y - p.y, e.x - p.x), dt * 9);
       this.enemyHeading.set(e.id, heading);
-      const walker = e.type !== 'runner' && e.type !== 'essaim' && e.type !== 'reine';
+      const lane = laneOf(e) * TILE;
+      const x = axisX - Math.sin(heading) * lane;
+      const y = axisY + Math.cos(heading) * lane;
+      const hover = HOVERS.has(e.type);
+      const walker = !hover;
       const halted = !p || Math.hypot(e.x - p.x, e.y - p.y) < 0.001;
-      img.setRotation(heading + (walker && !halted ? wob * (boss ? 0.05 : 0.12) : 0));
+      img.setRotation(heading + (walker && !halted ? wob * (boss ? 0.02 : 0.045) : 0));
+      // Animation : les pattes et les chenilles suivent la distance parcourue, les ailes et moteurs suivent le temps.
+      const gait = GAIT[e.type]!;
+      const speed = p && B.at > A.at ? Math.hypot(e.x - p.x, e.y - p.y) / ((B.at - A.at) / 1000) : 0;
+      const cycle = (this.enemyCycle.get(e.id) ?? (e.id * 0.37) % 1) + dt * gait.rate * (gait.by === 'step' ? Math.min(speed, 6) : 1);
+      this.enemyCycle.set(e.id, cycle);
+      img.setFrame(Math.floor(cycle * FRAMES) % FRAMES);
       // Aura : rouge pulsée pour les boss ; halo d'élite dont l'intensité suit la menace.
       const under = this.under!;
       if ((e.lockedUntil ?? 0) > s.time) g.lineStyle(3, 0x7cfbff).strokeCircle(x, y, size * 0.56);
       if ((e.markedUntil ?? 0) > s.time) g.lineStyle(2, 0xff7878).strokeRect(x - size * 0.38, y - size * 0.38, size * 0.76, size * 0.76);
-      if (walker && !halted) {
-        for (const k of [-1, 1]) {
-          const foot = wob * size * 0.19 * k;
-          const side = size * 0.38 * k;
-          under.fillStyle(INK, 0.85).fillCircle(x + foot * Math.cos(heading) - side * Math.sin(heading),
-            y + foot * Math.sin(heading) + side * Math.cos(heading), size * 0.105);
-        }
-      }
+      // Ombre au sol, toujours du même côté : décalée et plus petite quand l'unité vole.
+      const high = edef.flies ? size * 0.62 + Math.sin(t * 3 + e.id) * 2.5 : hover ? size * 0.2 : 0;
+      const sw = size * (edef.flies ? 0.62 : hover ? 0.72 : 0.8);
+      (edef.flies ? this.shadows! : under)
+        .fillStyle(0x05070f, 0.16).fillEllipse(x + 3 + high * 0.55, y + 5 + high, sw * 1.18, sw * 1.05)
+        .fillStyle(0x05070f, 0.24).fillEllipse(x + 3 + high * 0.55, y + 5 + high, sw * 0.9, sw * 0.8);
       if (boss) under.fillStyle(0xff3b3b, 0.16 + 0.08 * Math.sin(t * 4)).fillCircle(x, y, size * 0.75);
       else if ((s.threat ?? 1) >= 1.3) under.fillStyle(0xff4d6d, Math.min(0.22, ((s.threat ?? 1) - 1.2) * 0.25)).fillCircle(x, y, size * 0.55);
       // Effets d'état : givre sur les ralentis, braises sur les brûlés.
@@ -929,7 +989,8 @@ export class GameScene extends Phaser.Scene {
         const hit = hpTrack.hp - total;
         hpTrack.acc += hit;
         // Les petits dégâts continus (brûlure, pieux) ne font pas clignoter : seul un vrai coup flashe.
-        if (hit >= Math.max(5, e.maxHp * 0.04)) hpTrack.flash = 0.09;
+        // Au plus un flash tous les quarts de seconde : sous un tir continu, l'ennemi garde ses couleurs.
+        if (hit >= Math.max(5, e.maxHp * 0.04) && hpTrack.flash < -0.2) hpTrack.flash = 0.07;
       }
       hpTrack.hp = total;
       if (hpTrack.acc > 0 && t - hpTrack.accAt > 0.45) {
@@ -939,7 +1000,7 @@ export class GameScene extends Phaser.Scene {
       }
       hpTrack.flash -= dt;
       const squash = hpTrack.flash > 0 ? 0.88 : 1;
-      img.setPosition(x, y).setDisplaySize(size * pop * (1 + wob * 0.03) * (2 - squash), size * pop * (1 - wob * 0.04) * squash).setDepth(boss ? 141 : 140);
+      img.setPosition(x, y).setDisplaySize(size * pop * (1 + wob * 0.03) * (2 - squash), size * pop * (1 - wob * 0.04) * squash).setDepth(edef.flies ? 145 : boss ? 141 : 140);
       if (hpTrack.flash > 0) img.setTintFill(0xffffff);
       else if (e.slowFor > 0) img.setTint(0x9fdcff);
       else img.clearTint();
@@ -963,6 +1024,7 @@ export class GameScene extends Phaser.Scene {
       this.enemyHp.delete(id);
       this.spawnedAt.delete(id);
       this.enemyHeading.delete(id);
+      this.enemyCycle.delete(id);
     }
 
     // ---- ressources au sol
@@ -989,11 +1051,11 @@ export class GameScene extends Phaser.Scene {
 
     // ---- héros
     const h = s.hero;
-    if (!this.hero) this.hero = this.add.image(0, 0, 'hero').setOrigin(0.5, 0.5);
+    if (!this.hero) this.hero = this.add.image(0, 0, 'hero', 0).setOrigin(0.5, 0.5);
     this.hero.setVisible(h.respawnIn <= 0);
     const nUp = h.upgrades?.length ?? 0;
     const heroKey = tierKey('hero', nUp >= 3 ? 3 : nUp >= 1 ? 2 : 1);
-    if (this.hero.texture.key !== heroKey) this.hero.setTexture(heroKey);
+    if (this.hero.texture.key !== heroKey) this.hero.setTexture(heroKey, 0);
     if (h.respawnIn <= 0) {
       const ph = this.prev && this.prev.hero.respawnIn <= 0 ? this.prev.hero : undefined;
       const x = px(lerp(ph?.x, h.x));
@@ -1007,6 +1069,9 @@ export class GameScene extends Phaser.Scene {
         this.effects?.step(x - Math.cos(this.heroFacing) * TILE * 0.3, y - Math.sin(this.heroFacing) * TILE * 0.3);
       }
       const size = TILE * 1.05;
+      if (moving) this.heroCycle += dt * 5;
+      this.hero.setFrame(Math.floor(this.heroCycle * FRAMES) % FRAMES);
+      this.under!.fillStyle(0x05070f, 0.16).fillEllipse(x + 3, y + 5, size * 0.95, size * 0.86).fillStyle(0x05070f, 0.24).fillEllipse(x + 3, y + 5, size * 0.74, size * 0.66);
       if (s.skills.drone > SKILLS.drone.cooldown - SKILLS.drone.duration) {
         const dx = x + Math.cos(t * 3) * TILE * 0.78, dy = y + Math.sin(t * 3) * TILE * 0.78;
         const target = s.towers.find(tower => tower.id === s.droneTarget);
@@ -1059,10 +1124,10 @@ export class GameScene extends Phaser.Scene {
         if (e.tower === 'laser') {
           // Rayon : un trait net de la tourelle à la cible, avec un point chaud à l'impact.
           const ax = px(e.x1), ay = px(e.y1), bx = px(e.x2), by = px(e.y2);
-          f.lineStyle(9, INK, fade).lineBetween(ax, ay, bx, by);
-          f.lineStyle(5, e.color, fade).lineBetween(ax, ay, bx, by);
-          f.lineStyle(2, 0xffffff, fade).lineBetween(ax, ay, bx, by);
-          f.fillStyle(0xffffff, fade).fillCircle(bx, by, 5);
+          f.lineStyle(9, e.color, 0.2 * fade).lineBetween(ax, ay, bx, by);
+          f.lineStyle(4, e.color, 0.9 * fade).lineBetween(ax, ay, bx, by);
+          f.lineStyle(1.5, 0xffffff, fade).lineBetween(ax, ay, bx, by);
+          f.fillStyle(e.color, 0.35 * fade).fillCircle(bx, by, 8).fillStyle(0xffffff, fade).fillCircle(bx, by, 3);
         } else {
           // Foudre : zigzag de la tour vers la cible puis de rebond en rebond ; il scintille un peu à chaque image.
           const chain = [e.x1, e.y1, e.x2, e.y2, ...(e.pts ?? [])];
@@ -1174,7 +1239,9 @@ export function createGame(parent: HTMLElement, map: GameMap) {
     // Le tactile est géré par nos propres gestes (setupGestures) ; Phaser garde la souris pour la molette.
     input: { activePointers: 1, touch: false },
     // Textures en puissances de deux + mipmaps : les illustrations restent lisses quand on dézoome.
-    render: { antialias: true, antialiasGL: true, mipmapFilter: 'LINEAR_MIPMAP_LINEAR', roundPixels: false },
+    // `pixelArt: false` est indispensable : sans lui, Phaser active le mode pixel art dès que `zoom` ≠ 1,
+    // donc sur tous les écrans haute densité (téléphones), et tout s'affiche en gros pixels.
+    render: { pixelArt: false, antialias: true, antialiasGL: true, mipmapFilter: 'LINEAR_MIPMAP_LINEAR', roundPixels: false },
   });
   /** À appeler quand la zone de jeu change de taille (en pixels CSS). */
   let lastW = 0;

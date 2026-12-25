@@ -661,3 +661,120 @@ describe('héros : combat et arbre étoffé', () => {
     expect(g.apply('strategist', { c: 'heroUpgrade', nodeId: 'sprinteur' })).toBeTruthy();
   });
 });
+
+describe('volants, aperçu de vague et contrats', () => {
+  const spawn = (game: Game, type: EnemyTypeId, extra = {}) => {
+    (game as unknown as { spawn: (e: object) => void }).spawn({ type, pathIdx: 0, at: 0, hpMult: 1, ...extra });
+    return game.state.enemies[game.state.enemies.length - 1];
+  };
+  /** Partie en vague 1, sans autre ennemi que ceux du test. */
+  const arena = () => {
+    const game = new Game(generateMap(3), 'normal');
+    game.apply('strategist', { c: 'ready' });
+    game.step(DT);
+    (game as unknown as { spawnQueue: unknown[] }).spawnQueue = [];
+    game.state.enemies = [];
+    return game;
+  };
+
+  it('un volant va droit à la base et ignore barricades et mines', () => {
+    const game = arena();
+    const p = game.map.paths[0];
+    const c = p[Math.floor(p.length / 2)];
+    game.state.traps.push({ id: 900, type: 'mine', x: c.x, y: c.y, hp: 1, maxHp: 1, built: 1, invested: 10 } as never);
+    const e = spawn(game, 'guepe', { hpMult: 1000 });
+    const straight = dist(p[0].x, p[0].y, game.map.base.x, game.map.base.y);
+    const hp = game.state.baseHp;
+    let t = 0;
+    while (game.state.enemies.includes(e) && t < 200) {
+      const cross = (e.x - p[0].x) * (game.map.base.y - p[0].y) - (e.y - p[0].y) * (game.map.base.x - p[0].x);
+      expect(Math.abs(cross)).toBeLessThan(1e-6 * straight * straight + 1e-6);
+      game.step(DT);
+      t += DT;
+    }
+    expect(game.state.baseHp).toBe(hp - ENEMIES.guepe.leak);
+    expect(t).toBeCloseTo(straight / ENEMIES.guepe.speed, 0);
+    expect(game.state.traps[0].hp).toBe(1);
+  });
+
+  it('le canon de base ne tire pas sur un volant, la voie Rafale si', () => {
+    const stats = (path: string[]) => baseTowerStats({ type: 'canon', path, rangeLevel: 0 } as never);
+    expect(stats([]).hitsAir).toBe(false);
+    expect(stats(['artillerie']).hitsAir).toBe(false);
+    expect(stats(['rafale']).hitsAir).toBe(true);
+    const game = arena();
+    game.state.scrap = 9999;
+    game.apply('strategist', { c: 'build', slotId: 0, type: 'canon' });
+    const tower = game.state.towers[0];
+    const e = spawn(game, 'guepe', { hpMult: 1000 });
+    const hold = () => { e.x = tower.x + 1; e.y = tower.y; e.d = 0; e.lockedUntil = 1e9; };
+    // placeOnPath replace l'ennemi : on déplace donc la tour à côté de l'entrée.
+    hold();
+    tower.x = game.map.paths[0][0].x + 1;
+    tower.y = game.map.paths[0][0].y;
+    tower.maxHpFactor = 1;
+    for (let i = 0; i < 60; i++) game.step(DT);
+    expect(e.hp).toBe(e.maxHp);
+    tower.path = ['rafale'];
+    for (let i = 0; i < 60; i++) game.step(DT);
+    expect(e.hp).toBeLessThan(e.maxHp);
+  });
+
+  it('la vague annoncée est celle qui arrive', () => {
+    const game = new Game(generateMap(5), 'difficile');
+    const plan = game.state.nextWave!;
+    expect(plan.wave).toBe(1);
+    const total = plan.groups.reduce((n, g) => n + g.n, 0);
+    game.apply('strategist', { c: 'ready' });
+    game.step(DT);
+    expect(game.state.enemies.length + game.state.toSpawn).toBe(total);
+    expect(game.state.nextWave).toBeNull();
+  });
+
+  const toContract = () => {
+    const game = new Game(generateMap(7), 'normal');
+    game.state.wave = 1;
+    (game as unknown as { planWave: (w: number) => void }).planWave(3);
+    game.state.wave = 2;
+    return game;
+  };
+  it('un contrat accepté durcit la vague et ne paie que sans fuite', () => {
+    for (const leak of [0, 2]) {
+      const game = toContract();
+      const c = game.state.contract!;
+      expect(c.accepted).toBe(false);
+      expect(game.apply('strategist', { c: 'contract', accept: true })).toBeNull();
+      const planned = game.state.nextWave!.groups.reduce((n, g) => n + g.n, 0);
+      game.apply('strategist', { c: 'ready' });
+      game.step(DT);
+      expect(game.state.enemies.length + game.state.toSpawn).toBeGreaterThanOrEqual(planned);
+      (game as unknown as { spawnQueue: unknown[] }).spawnQueue = [];
+      game.state.enemies = [];
+      game.state.waveLeaked = leak;
+      game.drainEvents();
+      game.step(DT);
+      const ev = game.drainEvents().find((e) => e.t === 'contract');
+      expect(ev).toEqual({ t: 'contract', won: leak === 0, reward: c.reward });
+      expect(game.state.contract).toBeNull();
+    }
+  });
+  it('un contrat refusé disparaît, et lancer en avance rapporte', () => {
+    const game = toContract();
+    const before = game.state.scrap;
+    const wait = game.state.phaseTimer;
+    game.apply('strategist', { c: 'ready' });
+    expect(game.state.scrap).toBe(before + Math.floor(wait * 0.8));
+    game.step(DT);
+    expect(game.state.contract).toBeNull();
+  });
+  it('la vague annoncée et le contrat survivent à une restauration', () => {
+    const game = toContract();
+    game.apply('strategist', { c: 'contract', accept: true });
+    const copy = Game.restore(game.map, JSON.parse(JSON.stringify(game.state)), JSON.parse(JSON.stringify(game.exportSim())));
+    for (const g of [game, copy]) {
+      g.apply('strategist', { c: 'ready' });
+      for (let i = 0; i < 200; i++) g.step(DT);
+    }
+    expect(copy.state.enemies).toEqual(game.state.enemies);
+  });
+});

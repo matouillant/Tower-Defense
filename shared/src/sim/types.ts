@@ -2,6 +2,7 @@ import type { Difficulty, EnemyTypeId } from '../config/enemies';
 import type { AbilityId, RewardId, SkillId, ModuleId } from '../config/game';
 import type { TowerTypeId } from '../config/towers';
 import type { TrapTypeId } from '../config/traps';
+import type { ContractId } from '../config/contracts';
 import type { MissionId, Perks } from '../config/meta';
 
 export type Role = 'strategist' | 'hero';
@@ -68,6 +69,8 @@ export interface EnemyState {
   halted: number;
   /** Tour à l'origine de la brûlure en cours (0 = aucune), pour le bilan. */
   dotSrc: number;
+  /** Accélération due à un contrat (absent = 1). */
+  haste?: number;
 }
 
 export interface TrapState {
@@ -184,6 +187,10 @@ export interface GameState {
   won: boolean;
   /** Talents du stratège appliqués à la partie. */
   perks: Perks;
+  /** Composition de la vague à venir, visible pendant la préparation. */
+  nextWave: { wave: number; groups: { type: EnemyTypeId; n: number }[] } | null;
+  /** Contrat proposé pour la vague à venir, ou en cours s'il a été accepté. */
+  contract: { id: ContractId; reward: number; accepted: boolean } | null;
   /** Directeur de menace : multiplicateur appliqué aux vagues suivantes (voir THREAT). */
   threat: number;
   /** Pendant la vague : progression maximale atteinte par un ennemi (0..1) et PV perdus par la base. */
@@ -220,6 +227,7 @@ export type GameEvent =
   /** `chain` : positions successives des rebonds de la foudre, à plat [x1, y1, x2, y2, …]. */
   | { t: 'shot'; kind: TowerTypeId; fx: number; fy: number; tx: number; ty: number; splash: number; chain?: number[]; hero?: boolean }
   | { t: 'income'; amount: number; wave: number }
+  | { t: 'contract'; won: boolean; reward: number }
   | { t: 'heal'; x: number; y: number; radius: number }
   | { t: 'blast'; x: number; y: number; radius: number }
   | { t: 'hit'; x: number; y: number; target: 'tower' | 'hero' }
@@ -245,7 +253,9 @@ export type StrategistCommand =
   | { c: 'aiPriority'; towerId: number; priority: AiPriority }
   | { c: 'aiOrder'; kind: AiOrder['kind']; targetId?: number }
   | { c: 'reward'; id: RewardId }
-  | { c: 'ready' };
+  | { c: 'ready' }
+  /** Accepter ou refuser le contrat proposé (pendant la préparation). */
+  | { c: 'contract'; accept: boolean };
 
 export type HeroCommand =
   | { c: 'skill'; id: SkillId }

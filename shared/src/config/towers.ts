@@ -57,6 +57,8 @@ export interface TowerStats {
   coneHalf: number;
   /** Point de dépôt pour le héros (dépôt avancé). */
   dropOff: boolean;
+  /** Peut toucher les ennemis volants. */
+  hitsAir: boolean;
 }
 
 export interface UpgradeNode {
@@ -110,6 +112,7 @@ const base = (s: Partial<TowerStats>): TowerStats => ({
   beamWidth: 0.6,
   coneHalf: 0.8,
   dropOff: false,
+  hitsAir: true,
   ...s,
 });
 
@@ -117,13 +120,13 @@ export const TOWERS: Record<TowerTypeId, TowerDef> = {
   canon: {
     id: 'canon',
     name: 'Canon à plasma',
-    desc: 'Tourelle polyvalente.',
+    desc: 'Tourelle polyvalente au sol. Ne touche pas les volants, sauf en voie Précision ou Rafale.',
     cost: 50,
-    base: base({ maxHp: 120, damage: 12, range: 3.2, cooldown: 0.9 }),
+    base: base({ maxHp: 120, damage: 12, range: 3.2, cooldown: 0.9, hitsAir: false }),
     nodes: [
       { id: 'artillerie', name: 'Artillerie', desc: 'Dégâts de zone, cadence lente.', cost: 60, parent: null, stats: { damage: 16, splash: 1.2, cooldown: 1.6 } },
-      { id: 'precision', name: 'Précision', desc: 'Gros dégâts sur une cible, longue portée.', cost: 60, parent: null, stats: { damage: 42, range: 5, cooldown: 1.8 } },
-      { id: 'rafale', name: 'Rafale', desc: 'Cadence très haute, courte portée.', cost: 60, parent: null, stats: { damage: 7, range: 2.5, cooldown: 0.25 } },
+      { id: 'precision', name: 'Précision', desc: 'Gros dégâts sur une cible, longue portée. Touche les volants.', cost: 60, parent: null, stats: { hitsAir: true, damage: 42, range: 5, cooldown: 1.8 } },
+      { id: 'rafale', name: 'Rafale', desc: 'Cadence très haute, courte portée. Touche les volants.', cost: 60, parent: null, stats: { hitsAir: true, damage: 7, range: 2.5, cooldown: 0.25 } },
       { id: 'explosive', name: 'Explosive', desc: 'Zone élargie, mais réparation deux fois plus chère.', cost: 120, parent: 'artillerie', stats: { damage: 30, splash: 1.8, repairCostMult: 2 } },
       { id: 'incendiaire', name: 'Incendiaire', desc: 'Brûle sur la durée et ignore les boucliers.', cost: 110, parent: 'artillerie', stats: { dot: 10, dotDuration: 4, pierceShield: true } },
       { id: 'mortier', name: 'Mortier', desc: 'Portée énorme, mais aveugle de près.', cost: 110, parent: 'artillerie', stats: { damage: 34, range: 7, minRange: 2.5, cooldown: 2.2 } },

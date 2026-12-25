@@ -538,3 +538,47 @@ button:focus-visible { outline: 3px solid white; outline-offset: 3px; }
   #bar > button, #bar .mini-launch { font-size: 11px; padding: 7px 5px; letter-spacing: 0; }
   #game:has(.skills) :is(#panel,#ai-panel), body:has(.skills) #toasts { bottom: calc(108px + env(safe-area-inset-bottom)); }
 }
+
+/* ---- Icônes pause / lecture dessinées en CSS : les caractères spéciaux s'affichaient en carré plein sur certains téléphones ---- */
+.ico-pause { display: inline-block; width: 11px; height: 13px; border: solid currentColor; border-width: 0 4px; vertical-align: middle; }
+.ico-play { display: inline-block; width: 0; height: 0; border: solid transparent; border-width: 7px 0 7px 12px; border-left-color: currentColor; vertical-align: middle; }
+
+/* ---- Prochaine vague et contrats ---- */
+.strip { display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px; text-transform: none; letter-spacing: 0; background: #0a1226ee; border: 2px solid #35507f; border-radius: 10px; font-size: 13px; font-weight: 700; color: #fff; box-shadow: 0 2px 0 var(--ink); }
+.strip.on { background: #173058; border-color: var(--neon); color: #fff; }
+.strip .foe { display: inline-flex; align-items: center; gap: 2px; }
+.strip .foe img { width: 26px; height: 26px; }
+.strip .foe.fly { color: #8be6ff; }
+.strip .foe.boss { color: #ff8f8f; }
+.deal { background: #2a2410; border: 1px solid #ffd84a; color: #ffd84a; border-radius: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; }
+.deal.on { background: #ffd84a; color: #1a1200; }
+.deal.lost { background: #3a0c16; border-color: #ff6b6b; color: #ffb3b3; }
+.contract { border: 2px solid #ffd84a88; border-radius: 10px; padding: 8px 10px; margin: 6px 0; background: #2a241066; }
+.contract.on { border-color: #ffd84a; background: #2a2410; }
+.contract em { font-style: normal; font-weight: 800; color: #ffd84a; }
+.contract small { display: block; color: #d9cfa8; }
+.contract button { width: 100%; margin-top: 6px; }
+.foe-row { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid #35e0ff22; }
+.foe-row img { width: 38px; height: 38px; flex: none; }
+.foe-row small { display: block; color: var(--muted); font-size: 12px; }
+.foe-row.boss b { color: #ff8f8f; }
+.chip.air { color: #8be6ff; border-color: #35e0ff66; background: #0a4a6b33; }
+.hint.alert { color: #ffb3b3; }
+@media (max-width: 700px), (max-height: 520px) {
+  #bar .strip { flex: none; min-height: 34px; padding: 1px 8px; gap: 7px; font-size: 12px; }
+  #bar .strip .foe img { width: 22px; height: 22px; }
+}
+@media (max-width: 700px) {
+  #bar .strip { flex: 1 0 100%; justify-content: center; }
+}
+
+/* Au-dessus de la barre du bas, quelle que soit sa hauteur (mesurée dans main.ts). */
+#game :is(#panel, #ai-panel), #game:has(.skills) :is(#panel, #ai-panel) { bottom: calc(var(--bar-h, 66px) + 4px); }
+@media (max-width: 700px), (max-height: 520px) { body #toasts, body:has(.skills) #toasts { bottom: calc(var(--bar-h, 66px) + 4px); } }
+
+/* Téléphone couché : tous les boutons tiennent sur la barre, sans défilement. */
+@media (orientation: landscape) and (max-height: 520px) {
+  #bar { gap: 5px; }
+  #bar button { padding-left: 9px; padding-right: 9px; }
+  #bar .strip { padding: 1px 7px; gap: 6px; }
+}

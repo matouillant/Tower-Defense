@@ -1,4 +1,4 @@
-import {
+import { CONTRACTS, earlyLaunchBonus,
   Command,
   ENEMIES,
   GAME_CONFIG as G,
@@ -71,7 +71,7 @@ let state: GameState | null = null;
 let scene: GameScene | null = null;
 let online = true;
 /** Ce que montre le panneau contextuel. */
-let panel: { kind: 'tower'; id: number } | { kind: 'slot'; id: number } | { kind: 'deposit'; id: number } | { kind: 'trap'; id: number } | { kind: 'path'; x: number; y: number } | { kind: 'heroTree' } | { kind: 'menu' } | null = null;
+let panel: { kind: 'tower'; id: number } | { kind: 'slot'; id: number } | { kind: 'deposit'; id: number } | { kind: 'trap'; id: number } | { kind: 'path'; x: number; y: number } | { kind: 'heroTree' } | { kind: 'menu' } | { kind: 'wave' } | null = null;
 /** Tour en cours de déplacement : le prochain emplacement libre touché la reçoit. */
 let movingTower: number | null = null;
 let aiPanelOpen = false;
@@ -390,7 +390,7 @@ function announceNewEnemies(s: GameState) {
       /* stockage indisponible : on annoncera de nouveau la prochaine fois */
     }
     const d = ENEMIES[e.type];
-    if (e.type !== 'grunt') toast(`${d.boss ? 'Boss' : 'Nouveau'} : ${d.name}. ${d.desc}`, 'info');
+    if (e.type !== 'grunt') toast(SMALL_SCREEN.matches ? `${d.boss ? 'Boss' : 'Nouveau'} : ${d.name}${d.flies ? ' (vole)' : ''}` : `${d.boss ? 'Boss' : 'Nouveau'} : ${d.name}. ${d.desc}`, 'info');
   }
 }
 
@@ -524,6 +524,7 @@ function onEvent(e: GameEvent) {
   // Les messages de l'IA ne s'affichent pas en surimpression : ils vont dans la petite bulle du bas de carte.
   if (e.t === 'msg' && e.from === 'jeu') toast(e.text);
   else if (e.t === 'income') toast(`Vague ${e.wave} terminée : +${e.amount} ressources`);
+  else if (e.t === 'contract') toast(e.won ? `Contrat rempli : +${e.reward} ressources` : 'Contrat manqué : le Dôme a été touché.', e.won ? 'info' : 'err');
   else if (e.t === 'wave') toast(e.boss ? `Vague ${e.wave} : un boss approche !` : `Vague ${e.wave}`);
 }
 
@@ -615,7 +616,7 @@ function renderGame() {
      ${pill(`threat ${(s.threat ?? 1) >= 2 ? 'hot' : (s.threat ?? 1) >= 1.3 ? 'warm' : ''}`, '<i>☠</i>', `<span class="l">Menace </span><b>×${(s.threat ?? 1).toFixed(1)}</b>`)}
      ${pill(s.baseHp <= s.stats.baseHpStart * 0.3 ? 'heart critical' : 'heart', '<i>♥</i>', `<b>${s.baseHp}</b><meter aria-label="Intégrité du Dôme" min="0" max="${s.stats.baseHpStart}" value="${s.baseHp}"></meter>`)}${pill('scrap', bolt, `<b>${Math.floor(s.scrap)}</b>`)}
      ${pill('hero', `<img src="${ART.hero.url}" alt="" />`, `<span class="l">${s.heroController === 'ai' ? 'IA · ' : ''}</span>${heroLine}`)}
-     <span class="grow"></span>${canFullscreen ? `<button data-act="fullscreen" class="fs-btn ${isFullscreen() ? 'on' : ''}" title="${fsLabel()} (touche F)">⛶</button>` : ''}${role ? `<button data-act="pause" class="pause-btn ${lobby.paused ? 'on' : ''}" title="Pause (touche P ou Espace)">${lobby.paused ? '▶' : '❚❚'}</button>` : ''}<span class="speed">${speedBtns}</span>${speedCycle}`,
+     <span class="grow"></span>${canFullscreen ? `<button data-act="fullscreen" class="fs-btn ${isFullscreen() ? 'on' : ''}" title="${fsLabel()} (touche F)">⛶</button>` : ''}${role ? `<button data-act="pause" class="pause-btn ${lobby.paused ? 'on' : ''}" title="Pause (touche P ou Espace)"><i class="${lobby.paused ? 'ico-play' : 'ico-pause'}"></i></button>` : ''}<span class="speed">${speedBtns}</span>${speedCycle}`,
   );
   // Bulle de l'IA, en bas de la carte, sans rien décaler. Visible pour le stratège, qui la pilote.
   const aiText = s.heroController === 'ai' && role === 'strategist' ? s.ai.message : '';
@@ -628,15 +629,17 @@ function renderGame() {
   $('ai-say').hidden = !fresh;
   // Sur la carte : le gros bouton de lancement (stratège) ou le compte à rebours (autres joueurs).
   let over = '';
-  if (s.phase === 'wave') over = `<span class="tag">${s.enemies.length + s.toSpawn} ennemi${s.enemies.length + s.toSpawn > 1 ? 's' : ''}</span>`;
+  // Sur téléphone, le nombre d'ennemis est dans la barre du bas (bandeau de vague), pas sur la carte.
+  if (s.phase === 'wave') over = SMALL_SCREEN.matches ? '' : `<span class="tag">${s.enemies.length + s.toSpawn} ennemi${s.enemies.length + s.toSpawn > 1 ? 's' : ''}</span>`;
   else if (s.phase !== 'over') {
     const label = `Vague ${s.wave + 1}${isBossWave(s.wave + 1) ? ' · BOSS' : ''}`;
     // Sur téléphone, le bouton de lancement va dans la barre du bas : il ne cache plus la carte.
     over = role === 'strategist' && SMALL_SCREEN.matches
       ? ''
       : role === 'strategist'
-      ? `<button class="launch" data-act="ready">▶ Lancer la ${label.toLowerCase()} <small class="cd">${Math.ceil(s.phaseTimer)} s</small></button>`
+      ? `<button class="launch" data-act="ready">▶ Lancer la ${label.toLowerCase()} <small class="cd">${launchNote(s)}</small></button>`
       : `<span class="tag">${label} dans ${Math.ceil(s.phaseTimer)} s</span>`;
+    if (!SMALL_SCREEN.matches) over += waveStrip(s);
   }
   const boss = s.enemies.find(e => e.hp > 0 && ENEMIES[e.type].boss);
   if (boss) {
@@ -660,10 +663,58 @@ function renderGame() {
   renderModal(s);
 }
 
+// Les panneaux et messages se calent sur la hauteur réelle de la barre du bas, qui varie selon l'écran et le rôle.
+new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', `${$('bar').offsetHeight}px`)).observe($('bar'));
+
+/** Compte à rebours du bouton de lancement, avec la prime gagnée si on n'attend pas. */
+function launchNote(s: GameState): string {
+  const bonus = s.wave > 0 ? earlyLaunchBonus(s.phaseTimer) : 0;
+  return `${Math.ceil(s.phaseTimer)} s${bonus > 0 ? ` · +${bonus}` : ''}`;
+}
+
+/** Bandeau de vague : ce qui arrive (icônes et nombres) pendant la préparation, ce qui reste pendant la vague. Un appui ouvre le détail. */
+function waveStrip(s: GameState): string {
+  const small = SMALL_SCREEN.matches;
+  const c = s.contract;
+  if (s.phase === 'wave') {
+    const n = s.enemies.length + s.toSpawn;
+    return `<div class="strip running"><b>${n}</b> ennemi${n > 1 ? 's' : ''}${c?.accepted ? `<span class="deal ${(s.waveLeaked ?? 0) > 0 ? 'lost' : 'on'}">${CONTRACTS[c.id].name} ${(s.waveLeaked ?? 0) > 0 ? 'manqué' : `+${c.reward}`}</span>` : ''}</div>`;
+  }
+  if (!s.nextWave) return '';
+  const max = small ? 3 : 7;
+  const icons = s.nextWave.groups.slice(0, max).map((g) => `<span class="foe ${ENEMIES[g.type].flies ? 'fly' : ''} ${ENEMIES[g.type].boss ? 'boss' : ''}"><img src="${ART[g.type].url}" alt="${ENEMIES[g.type].name}" />${g.n}</span>`).join('');
+  const more = s.nextWave.groups.length - max;
+  const deal = c ? `<span class="deal ${c.accepted ? 'on' : ''}">Contrat${small ? '' : ` +${c.reward}`}${c.accepted ? ' ✓' : ''}</span>` : '';
+  return `<button class="strip ${panel?.kind === 'wave' ? 'on' : ''}" data-act="nextWave" title="Détail de la prochaine vague">${icons}${more > 0 ? `<span class="foe">+${more}</span>` : ''}${deal}</button>`;
+}
+
+/** Panneau « prochaine vague » : contrat éventuel, puis chaque type d'ennemi avec ce qu'il faut savoir. */
+function wavePanel(s: GameState): string {
+  const w = s.nextWave!;
+  const c = s.contract;
+  let deal = '';
+  if (c) {
+    const d = CONTRACTS[c.id];
+    deal = `<div class="contract ${c.accepted ? 'on' : ''}"><div><b>Contrat : ${d.name}</b> <em>+${c.reward}</em></div><small>${d.desc} Prime versée seulement si le Dôme ne perd aucun PV.</small>${
+      role === 'strategist' ? `<button data-act="contract" data-id="${c.accepted ? 'no' : 'yes'}" class="${c.accepted ? '' : 'primary'}">${c.accepted ? 'Annuler' : 'Accepter'}</button>` : c.accepted ? '<small>Accepté par le stratège.</small>' : ''}</div>`;
+  }
+  let air = '';
+  if (w.groups.some((g) => ENEMIES[g.type].flies) || (c?.accepted && c.id === 'raid')) {
+    const guns = s.towers.filter((t) => t.hp > 0 && baseTowerStats(t).damage > 0);
+    const n = guns.filter((t) => baseTowerStats(t).hitsAir).length;
+    air = `<div class="hint ${n ? '' : 'alert'}">Volants : ils coupent droit vers le Dôme et ignorent les pièges. ${n} de tes ${guns.length} tours peuvent les toucher.</div>`;
+  }
+  const rows = w.groups.map((g) => {
+    const d = ENEMIES[g.type];
+    return `<div class="foe-row ${d.boss ? 'boss' : ''}"><img src="${ART[g.type].url}" alt="" /><div><b>${d.name}</b> ×${g.n}${d.flies ? ' <span class="chip air">vole</span>' : ''}${d.armor ? ' <span class="chip down">armure</span>' : ''}${d.shield ? ' <span class="chip air">bouclier</span>' : ''}<small>${d.desc}</small></div></div>`;
+  }).join('');
+  return `<div class="panel-head"><h3>Vague ${w.wave}${isBossWave(w.wave) ? ' · Boss' : ''}</h3><button data-act="close">✕</button></div>${deal}${air}${rows}`;
+}
+
 function renderBar(s: GameState) {
   let html = '';
   if (role === 'strategist' && SMALL_SCREEN.matches && s.phase !== 'wave' && s.phase !== 'over') {
-    html += `<button class="launch mini-launch" data-act="ready">▶ V${s.wave + 1}${isBossWave(s.wave + 1) ? ' ☠' : ''} <small class="cd">${Math.ceil(s.phaseTimer)} s</small></button>`;
+    html += `<button class="launch mini-launch" data-act="ready">▶ V${s.wave + 1}${isBossWave(s.wave + 1) ? ' ☠' : ''} <small class="cd">${launchNote(s)}</small></button>`;
   }
   if (role === 'strategist') {
     if (s.heroController === 'ai') {
@@ -682,6 +733,7 @@ function renderBar(s: GameState) {
     }).join('');
     html = `<div class="skills">${buttons}</div>` + html;
   }
+  if (SMALL_SCREEN.matches && s.phase !== 'over') html = waveStrip(s) + html;
   if (scene?.canPan() || scene?.zoomedOut()) html += `<button data-act="overview">${SMALL_SCREEN.matches ? (scene.canPan() ? '⤢' : '⤡') : scene.canPan() ? 'Vue d’ensemble' : 'Zoomer'}</button>`;
   html += `<button data-act="menu" class="${panel?.kind === 'menu' ? 'on' : ''}">Menu</button>`;
   render($('bar'), html);
@@ -693,7 +745,7 @@ const fmt = (v: number) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.rou
 /** Les caractéristiques utiles d'une tour, en une phrase : dégâts, effets spéciaux, aura, production. */
 const SHAPE_NAME = { circle: 'circulaire', line: 'circulaire, tir perçant', cone: 'en cône' } as const;
 function zoneLabel(b: TowerStats): string {
-  if (b.range > 0) return `portée ${b.range} (${SHAPE_NAME[b.shape]})`;
+  if (b.range > 0) return `portée ${b.range} (${SHAPE_NAME[b.shape]})${b.hitsAir ? '' : ', sol uniquement'}`;
   if (b.auraRadius > 0) return `aura ${b.auraRadius} cases`;
   return '';
 }
@@ -998,6 +1050,10 @@ function renderPanel(s: GameState) {
     if (!t) panel = null;
   } else if (panel?.kind === 'heroTree') html = heroTreePanel(s);
   else if (panel?.kind === 'menu') html = menuPanel(s);
+  else if (panel?.kind === 'wave') {
+    if (s.nextWave && s.phase !== 'wave' && s.phase !== 'over') html = wavePanel(s);
+    else panel = null;
+  }
   if (movingTower !== null) html = `<div class="panel-head"><h3>Touche un emplacement libre pour y déplacer la tour</h3><button data-act="close">✕</button></div>`;
   el.hidden = html === '' || aiPanelOpen;
   render(el, html);
@@ -1243,6 +1299,8 @@ function gameAction(ev: PointerEvent, btn: HTMLButtonElement | null) {
     }
     case 'ai': aiPanelOpen = !aiPanelOpen; break;
     case 'overview': scene?.toggleOverview(); break;
+    case 'nextWave': return select(panel?.kind === 'wave' ? null : { kind: 'wave' });
+    case 'contract': cmd({ c: 'contract', accept: id === 'yes' }); break;
     case 'menu': return select(panel?.kind === 'menu' ? null : { kind: 'menu' });
     case 'heroTree': return select(panel?.kind === 'heroTree' ? null : { kind: 'heroTree' });
     case 'deliver': cmd({ c: 'task', task: { kind: 'deliver' } }); break;

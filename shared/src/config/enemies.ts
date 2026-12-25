@@ -1,6 +1,7 @@
 /** Ennemis, boss et formules de montée en puissance des vagues infinies. */
 export type EnemyTypeId =
   | 'grunt' | 'runner' | 'essaim' | 'brute' | 'bouclier' | 'artilleur' | 'sapeur' | 'soigneur' | 'blinde' | 'golem'
+  | 'guepe' | 'frelon'
   | 'colosse' | 'reine' | 'sentinelle';
 
 export interface EnemyDef {
@@ -33,6 +34,8 @@ export interface EnemyDef {
   blast?: number;
   /** Soigne les ennemis proches : `pct` de leurs PV max toutes les `every` secondes. */
   heals?: { radius: number; pct: number; every: number };
+  /** Volant : va droit à la base sans suivre la route ; ignore barricades, mines, pieux et gel violet. */
+  flies?: boolean;
   /** Description courte, affichée dans le bestiaire. */
   desc: string;
   /** PV de base perdus s'il atteint la base. */
@@ -54,6 +57,8 @@ export const ENEMIES: Record<EnemyTypeId, EnemyDef> = {
   soigneur: { id: 'soigneur', name: 'Soigneur', desc: 'Soigne les ennemis autour de lui : à abattre en priorité.', hp: 72, shield: 0, speed: 0.9, attack: 3, attackRange: 1.4, attackCooldown: 1.5, bounty: 14, cost: 6, fromWave: 8, leak: 1, size: 0.92, heals: { radius: 2.3, pct: 0.1, every: 2 } },
   blinde: { id: 'blinde', name: 'Blindé', desc: 'Armure lourde : les petits calibres rebondissent.', hp: 230, shield: 0, speed: 0.8, attack: 14, attackRange: 1.7, attackCooldown: 1.4, bounty: 16, cost: 9, fromWave: 10, leak: 2, size: 1.12, armor: 8 },
   golem: { id: 'golem', name: 'Golem', desc: 'Un mur de roche qui avance. Énormément de PV.', hp: 420, shield: 0, speed: 0.5, attack: 30, attackRange: 2.0, attackCooldown: 2, bounty: 32, cost: 14, fromWave: 12, leak: 4, size: 1.45 },
+  guepe: { id: 'guepe', name: 'Guêpe', desc: 'Vole droit vers la base, sans suivre la route.', hp: 26, shield: 0, speed: 0.95, attack: 4, attackRange: 1.4, attackCooldown: 1, bounty: 6, cost: 3, fromWave: 4, leak: 1, size: 0.78, weight: 1.6, flies: true },
+  frelon: { id: 'frelon', name: 'Frelon', desc: 'Bombardier volant : résistant, il tire sur les tours en passant.', hp: 150, shield: 0, speed: 0.6, attack: 15, attackRange: 2.4, attackCooldown: 1.8, bounty: 18, cost: 8, fromWave: 9, leak: 2, size: 1.15, weight: 0.8, flies: true },
   colosse: { id: 'colosse', name: 'Colosse', desc: 'Boss : une masse de métal.', hp: 1600, shield: 0, speed: 0.45, attack: 40, attackRange: 2.4, attackCooldown: 2, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, size: 1.9 },
   reine: { id: 'reine', name: 'Reine de l’essaim', desc: 'Boss : bouclier, et fait naître des coureurs.', hp: 1100, shield: 300, speed: 0.6, attack: 15, attackRange: 2, attackCooldown: 1.5, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, spawns: 'runner', spawnEvery: 2.5, size: 1.8 },
   sentinelle: { id: 'sentinelle', name: 'Sentinelle', desc: 'Boss : armurée, canon à très longue portée, s’arrête pour tirer.', hp: 1300, shield: 0, speed: 0.4, attack: 26, attackRange: 5.2, attackCooldown: 2.4, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, armor: 6, halts: true, size: 1.85 },

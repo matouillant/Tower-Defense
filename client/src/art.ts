@@ -28,6 +28,8 @@ import relais from './art/relais.svg';
 import sapeur from './art/sapeur.svg';
 import sentinelle from './art/sentinelle.svg';
 import soigneur from './art/soigneur.svg';
+import guepe from './art/guepe.svg';
+import frelon from './art/frelon.svg';
 
 /** Illustrations originales du jeu (SVG). La taille est celle de la texture générée, en pixels. */
 export const ART: Record<string, { url: string; size: number }> = {
@@ -61,11 +63,20 @@ export const ART: Record<string, { url: string; size: number }> = {
   laser_head: { url: laser_head, size: 256 },
   relais: { url: relais, size: 256 },
   depot: { url: depot, size: 256 },
+  guepe: { url: guepe, size: 256 },
+  frelon: { url: frelon, size: 256 },
 };
 
 // Versions améliorées (niveaux 2 à 4 des tourelles, niveaux 2 et 3 du héros) : fichiers « nom_N.svg ».
 const TIERS = import.meta.glob('./art/*_[234].svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 for (const [path, url] of Object.entries(TIERS)) ART[path.slice(6, -4)] = { url, size: 256 };
+
+/** Planches d'animation (8 images, 4 × 2), fabriquées par tools/art/animate.mjs : elles remplacent le dessin fixe sur la carte. */
+export const SHEETS: Record<string, string> = Object.fromEntries(
+  Object.entries(import.meta.glob('./art/anim/*.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>).map(([path, url]) => [path.slice(11, -4), url]),
+);
+export const FRAMES = 8;
+export const FRAME_SIZE = 256;
 
 /** Clé d'image selon le niveau (1 = image de base) ; retombe sur l'image de base si la variante n'existe pas. */
 export const tierKey = (key: string, level: number) => (level > 1 && ART[`${key}_${Math.min(level, 4)}`] ? `${key}_${Math.min(level, 4)}` : key);

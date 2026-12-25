@@ -4108,19 +4108,20 @@ var base = (s) => ({
   beamWidth: 0.6,
   coneHalf: 0.8,
   dropOff: false,
+  hitsAir: true,
   ...s
 });
 var TOWERS = {
   canon: {
     id: "canon",
     name: "Canon \xE0 plasma",
-    desc: "Tourelle polyvalente.",
+    desc: "Tourelle polyvalente au sol. Ne touche pas les volants, sauf en voie Pr\xE9cision ou Rafale.",
     cost: 50,
-    base: base({ maxHp: 120, damage: 12, range: 3.2, cooldown: 0.9 }),
+    base: base({ maxHp: 120, damage: 12, range: 3.2, cooldown: 0.9, hitsAir: false }),
     nodes: [
       { id: "artillerie", name: "Artillerie", desc: "D\xE9g\xE2ts de zone, cadence lente.", cost: 60, parent: null, stats: { damage: 16, splash: 1.2, cooldown: 1.6 } },
-      { id: "precision", name: "Pr\xE9cision", desc: "Gros d\xE9g\xE2ts sur une cible, longue port\xE9e.", cost: 60, parent: null, stats: { damage: 42, range: 5, cooldown: 1.8 } },
-      { id: "rafale", name: "Rafale", desc: "Cadence tr\xE8s haute, courte port\xE9e.", cost: 60, parent: null, stats: { damage: 7, range: 2.5, cooldown: 0.25 } },
+      { id: "precision", name: "Pr\xE9cision", desc: "Gros d\xE9g\xE2ts sur une cible, longue port\xE9e. Touche les volants.", cost: 60, parent: null, stats: { hitsAir: true, damage: 42, range: 5, cooldown: 1.8 } },
+      { id: "rafale", name: "Rafale", desc: "Cadence tr\xE8s haute, courte port\xE9e. Touche les volants.", cost: 60, parent: null, stats: { hitsAir: true, damage: 7, range: 2.5, cooldown: 0.25 } },
       { id: "explosive", name: "Explosive", desc: "Zone \xE9largie, mais r\xE9paration deux fois plus ch\xE8re.", cost: 120, parent: "artillerie", stats: { damage: 30, splash: 1.8, repairCostMult: 2 } },
       { id: "incendiaire", name: "Incendiaire", desc: "Br\xFBle sur la dur\xE9e et ignore les boucliers.", cost: 110, parent: "artillerie", stats: { dot: 10, dotDuration: 4, pierceShield: true } },
       { id: "mortier", name: "Mortier", desc: "Port\xE9e \xE9norme, mais aveugle de pr\xE8s.", cost: 110, parent: "artillerie", stats: { damage: 34, range: 7, minRange: 2.5, cooldown: 2.2 } },
@@ -4323,40 +4324,6 @@ var TRAP_CONFIG = {
 };
 var trapDamage = (def, wave) => def.damage * (1 + TRAP_CONFIG.damagePerWave * Math.max(0, wave - 1));
 
-// shared/src/config/meta.ts
-var TALENTS = {
-  tresor: { id: "tresor", name: "Tr\xE9sor de guerre", side: "strategist", costs: [4, 8, 14], desc: (r) => `+${25 * r} ressources au d\xE9part` },
-  ingenieur: { id: "ingenieur", name: "Ing\xE9nieur", side: "strategist", costs: [5, 10, 16], desc: (r) => `Tourelles ${4 * r} % moins ch\xE8res` },
-  prime: { id: "prime", name: "Primes de guerre", side: "strategist", costs: [4, 8, 14], desc: (r) => `Prime de fin de vague +${10 * r} %` },
-  remparts: { id: "remparts", name: "Remparts", side: "strategist", costs: [5, 10, 16], desc: (r) => `+${2 * r} PV pour la base` },
-  artificier: { id: "artificier", name: "Artificier", side: "strategist", costs: [3, 6, 10], desc: (r) => `Pi\xE8ges ${10 * r} % moins chers` },
-  endurance: { id: "endurance", name: "Endurance", side: "hero", costs: [4, 8, 14], desc: (r) => `H\xE9ros : +${12 * r} % de PV` },
-  porteur: { id: "porteur", name: "Grand porteur", side: "hero", costs: [4, 8, 14], desc: (r) => `H\xE9ros : +${15 * r} % de charge` },
-  bottes: { id: "bottes", name: "Bottes \xE0 r\xE9action", side: "hero", costs: [5, 10, 16], desc: (r) => `H\xE9ros : +${6 * r} % de vitesse` }
-};
-var rank = (p, id) => Math.max(0, Math.min(TALENTS[id].costs.length, Math.floor(p?.[id] ?? 0)));
-function cleanPerks(p, side) {
-  const out = {};
-  if (!p || typeof p !== "object") return out;
-  for (const id of Object.keys(TALENTS)) {
-    if (TALENTS[id].side !== side) continue;
-    const r = rank(p, id);
-    if (r > 0) out[id] = r;
-  }
-  return out;
-}
-var towerPrice = (id, p) => Math.round(TOWERS[id].cost * (1 - 0.04 * rank(p, "ingenieur")));
-var trapPrice = (id, p) => Math.round(TRAPS[id].cost * (1 - 0.1 * rank(p, "artificier")));
-var MISSIONS = [
-  { id: "premier-contact", name: "1 \xB7 Premier contact", brief: "Tenir 5 vagues pour prendre ses marques.", seed: 1101, difficulty: "normal", waves: 5 },
-  { id: "penurie", name: "2 \xB7 P\xE9nurie", brief: "Tenir 7 vagues en partant presque sans rien.", seed: 2207, difficulty: "difficile", waves: 7, startScrap: 90 },
-  { id: "sans-filet", name: "3 \xB7 Sans filet", brief: "Tenir 8 vagues : la base ne supporte que 5 fuites.", seed: 3313, difficulty: "difficile", waves: 8, baseHp: 5 },
-  { id: "artisans", name: "4 \xB7 Artisans", brief: "Tenir 8 vagues avec les seules tourelles de base\u2026 et des pi\xE8ges.", seed: 4421, difficulty: "difficile", waves: 8, towers: ["canon", "givre", "baliste", "depot"] },
-  { id: "maree", name: "5 \xB7 La mar\xE9e", brief: "Tenir 10 vagues, deux boss compris.", seed: 5531, difficulty: "difficile", waves: 10 },
-  { id: "epreuve", name: "6 \xB7 L\u2019\xE9preuve", brief: "Tenir 12 vagues en Cauchemar.", seed: 6643, difficulty: "cauchemar", waves: 12 }
-];
-var missionById = (id) => MISSIONS.find((m) => m.id === id) ?? null;
-
 // shared/src/config/enemies.ts
 var ENEMIES = {
   grunt: { id: "grunt", name: "Fantassin", desc: "Le soldat de base.", hp: 48, shield: 0, speed: 1.15, attack: 5, attackRange: 1.6, attackCooldown: 1.2, bounty: 5, cost: 2, fromWave: 1, leak: 1, size: 0.82, weight: 3 },
@@ -4369,6 +4336,8 @@ var ENEMIES = {
   soigneur: { id: "soigneur", name: "Soigneur", desc: "Soigne les ennemis autour de lui : \xE0 abattre en priorit\xE9.", hp: 72, shield: 0, speed: 0.9, attack: 3, attackRange: 1.4, attackCooldown: 1.5, bounty: 14, cost: 6, fromWave: 8, leak: 1, size: 0.92, heals: { radius: 2.3, pct: 0.1, every: 2 } },
   blinde: { id: "blinde", name: "Blind\xE9", desc: "Armure lourde : les petits calibres rebondissent.", hp: 230, shield: 0, speed: 0.8, attack: 14, attackRange: 1.7, attackCooldown: 1.4, bounty: 16, cost: 9, fromWave: 10, leak: 2, size: 1.12, armor: 8 },
   golem: { id: "golem", name: "Golem", desc: "Un mur de roche qui avance. \xC9norm\xE9ment de PV.", hp: 420, shield: 0, speed: 0.5, attack: 30, attackRange: 2, attackCooldown: 2, bounty: 32, cost: 14, fromWave: 12, leak: 4, size: 1.45 },
+  guepe: { id: "guepe", name: "Gu\xEApe", desc: "Vole droit vers la base, sans suivre la route.", hp: 26, shield: 0, speed: 0.95, attack: 4, attackRange: 1.4, attackCooldown: 1, bounty: 6, cost: 3, fromWave: 4, leak: 1, size: 0.78, weight: 1.6, flies: true },
+  frelon: { id: "frelon", name: "Frelon", desc: "Bombardier volant : r\xE9sistant, il tire sur les tours en passant.", hp: 150, shield: 0, speed: 0.6, attack: 15, attackRange: 2.4, attackCooldown: 1.8, bounty: 18, cost: 8, fromWave: 9, leak: 2, size: 1.15, weight: 0.8, flies: true },
   colosse: { id: "colosse", name: "Colosse", desc: "Boss : une masse de m\xE9tal.", hp: 1600, shield: 0, speed: 0.45, attack: 40, attackRange: 2.4, attackCooldown: 2, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, size: 1.9 },
   reine: { id: "reine", name: "Reine de l\u2019essaim", desc: "Boss : bouclier, et fait na\xEEtre des coureurs.", hp: 1100, shield: 300, speed: 0.6, attack: 15, attackRange: 2, attackCooldown: 1.5, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, spawns: "runner", spawnEvery: 2.5, size: 1.8 },
   sentinelle: { id: "sentinelle", name: "Sentinelle", desc: "Boss : armur\xE9e, canon \xE0 tr\xE8s longue port\xE9e, s\u2019arr\xEAte pour tirer.", hp: 1300, shield: 0, speed: 0.4, attack: 26, attackRange: 5.2, attackCooldown: 2.4, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, armor: 6, halts: true, size: 1.85 }
@@ -4431,6 +4400,52 @@ var THREAT = {
 };
 var difficultyHp = (d, wave) => DIFFICULTIES[d].hp * Math.pow(DIFFICULTIES[d].hpPerWave, Math.max(0, wave - 1));
 var isBossWave = (wave, cfg = WAVE_CONFIG) => wave > 0 && wave % cfg.bossEvery === 0;
+
+// shared/src/config/contracts.ts
+var CONTRACTS = {
+  frenesie: { id: "frenesie", name: "Fr\xE9n\xE9sie", desc: "Ennemis 30 % plus rapides.", speed: 1.3, pay: 1.1 },
+  carapace: { id: "carapace", name: "Carapace", desc: "Ennemis avec 40 % de PV en plus.", hp: 1.4, pay: 1.2 },
+  raid: { id: "raid", name: "Raid a\xE9rien", desc: "Une escadrille de Gu\xEApes s\u2019ajoute \xE0 la vague.", extra: { type: "guepe", share: 0.35 }, pay: 1 },
+  nuee: { id: "nuee", name: "Nu\xE9e", desc: "Un essaim tr\xE8s nombreux s\u2019ajoute \xE0 la vague.", extra: { type: "essaim", share: 0.4 }, pay: 1 }
+};
+var offersContract = (wave) => wave >= 3 && wave % 3 === 0 && !isBossWave(wave);
+var contractReward = (id, wave) => Math.round((40 + 10 * wave) * CONTRACTS[id].pay);
+var EARLY_LAUNCH_PER_SEC = 0.8;
+var earlyLaunchBonus = (phaseTimer) => Math.max(0, Math.floor(phaseTimer * EARLY_LAUNCH_PER_SEC));
+
+// shared/src/config/meta.ts
+var TALENTS = {
+  tresor: { id: "tresor", name: "Tr\xE9sor de guerre", side: "strategist", costs: [4, 8, 14], desc: (r) => `+${25 * r} ressources au d\xE9part` },
+  ingenieur: { id: "ingenieur", name: "Ing\xE9nieur", side: "strategist", costs: [5, 10, 16], desc: (r) => `Tourelles ${4 * r} % moins ch\xE8res` },
+  prime: { id: "prime", name: "Primes de guerre", side: "strategist", costs: [4, 8, 14], desc: (r) => `Prime de fin de vague +${10 * r} %` },
+  remparts: { id: "remparts", name: "Remparts", side: "strategist", costs: [5, 10, 16], desc: (r) => `+${2 * r} PV pour la base` },
+  artificier: { id: "artificier", name: "Artificier", side: "strategist", costs: [3, 6, 10], desc: (r) => `Pi\xE8ges ${10 * r} % moins chers` },
+  endurance: { id: "endurance", name: "Endurance", side: "hero", costs: [4, 8, 14], desc: (r) => `H\xE9ros : +${12 * r} % de PV` },
+  porteur: { id: "porteur", name: "Grand porteur", side: "hero", costs: [4, 8, 14], desc: (r) => `H\xE9ros : +${15 * r} % de charge` },
+  bottes: { id: "bottes", name: "Bottes \xE0 r\xE9action", side: "hero", costs: [5, 10, 16], desc: (r) => `H\xE9ros : +${6 * r} % de vitesse` }
+};
+var rank = (p, id) => Math.max(0, Math.min(TALENTS[id].costs.length, Math.floor(p?.[id] ?? 0)));
+function cleanPerks(p, side) {
+  const out = {};
+  if (!p || typeof p !== "object") return out;
+  for (const id of Object.keys(TALENTS)) {
+    if (TALENTS[id].side !== side) continue;
+    const r = rank(p, id);
+    if (r > 0) out[id] = r;
+  }
+  return out;
+}
+var towerPrice = (id, p) => Math.round(TOWERS[id].cost * (1 - 0.04 * rank(p, "ingenieur")));
+var trapPrice = (id, p) => Math.round(TRAPS[id].cost * (1 - 0.1 * rank(p, "artificier")));
+var MISSIONS = [
+  { id: "premier-contact", name: "1 \xB7 Premier contact", brief: "Tenir 5 vagues pour prendre ses marques.", seed: 1101, difficulty: "normal", waves: 5 },
+  { id: "penurie", name: "2 \xB7 P\xE9nurie", brief: "Tenir 7 vagues en partant presque sans rien.", seed: 2207, difficulty: "difficile", waves: 7, startScrap: 90 },
+  { id: "sans-filet", name: "3 \xB7 Sans filet", brief: "Tenir 8 vagues : la base ne supporte que 5 fuites.", seed: 3313, difficulty: "difficile", waves: 8, baseHp: 5 },
+  { id: "artisans", name: "4 \xB7 Artisans", brief: "Tenir 8 vagues avec les seules tourelles de base\u2026 et des pi\xE8ges.", seed: 4421, difficulty: "difficile", waves: 8, towers: ["canon", "givre", "baliste", "depot"] },
+  { id: "maree", name: "5 \xB7 La mar\xE9e", brief: "Tenir 10 vagues, deux boss compris.", seed: 5531, difficulty: "difficile", waves: 10 },
+  { id: "epreuve", name: "6 \xB7 L\u2019\xE9preuve", brief: "Tenir 12 vagues en Cauchemar.", seed: 6643, difficulty: "cauchemar", waves: 12 }
+];
+var missionById = (id) => MISSIONS.find((m) => m.id === id) ?? null;
 
 // shared/src/config/game.ts
 var GAME_CONFIG = {
@@ -4856,6 +4871,8 @@ var Game = class _Game {
       toSpawn: 0,
       bossesKilled: 0,
       won: false,
+      nextWave: null,
+      contract: null,
       perks,
       threat: 1,
       waveReach: 0,
@@ -4866,6 +4883,7 @@ var Game = class _Game {
     };
     this.state.hero.hp = heroStats([], heroPerks).maxHp;
     this.state.threat = THREAT.floor[this.state.difficulty];
+    this.planWave(1);
     this.resetAllowance();
   }
   state;
@@ -4873,13 +4891,15 @@ var Game = class _Game {
   rng;
   nextId = 1;
   spawnQueue = [];
+  /** Vague à venir, déjà tirée au sort pour pouvoir être annoncée. */
+  plan = [];
   waveClock = 0;
   aiClock = 0;
   mud;
   /** Champs de distance (BFS) vers une case, pour le déplacement du héros. La carte est fixe : cache permanent. */
   fields = /* @__PURE__ */ new Map();
   exportSim() {
-    return { rng: this.rng.state, nextId: this.nextId, spawnQueue: this.spawnQueue, waveClock: this.waveClock, aiClock: this.aiClock };
+    return { rng: this.rng.state, nextId: this.nextId, spawnQueue: this.spawnQueue, plan: this.plan, waveClock: this.waveClock, aiClock: this.aiClock };
   }
   /** Reprend une partie à partir d'un état sauvegardé (par exemple gardé par un client après une coupure du serveur). */
   static restore(map, state, sim) {
@@ -4888,6 +4908,7 @@ var Game = class _Game {
     g.rng.state = sim.rng;
     g.nextId = Math.max(sim.nextId, 1 + Math.max(0, ...state.towers.map((t) => t.id), ...state.enemies.map((e) => e.id), ...state.pickups.map((p) => p.id)));
     g.spawnQueue = Array.isArray(sim.spawnQueue) ? sim.spawnQueue : [];
+    g.plan = Array.isArray(sim.plan) ? sim.plan : [];
     g.waveClock = sim.waveClock || 0;
     g.aiClock = sim.aiClock || 0;
     return g;
@@ -4962,10 +4983,42 @@ var Game = class _Game {
     s.waveLeaked = 0;
     s.phaseTimer = 0;
     this.waveClock = 0;
-    this.spawnQueue = this.buildWave(s.wave);
+    if (s.nextWave?.wave !== s.wave || !this.plan.length) this.planWave(s.wave);
+    if (s.contract && !s.contract.accepted) s.contract = null;
+    this.spawnQueue = s.contract ? this.underContract(this.plan, s.contract.id) : this.plan;
+    this.plan = [];
+    s.nextWave = null;
     s.toSpawn = this.spawnQueue.length;
     this.resetAllowance();
     this.emit({ t: "wave", wave: s.wave, boss: isBossWave(s.wave) });
+  }
+  /** Tire au sort la vague à venir et l'annonce ; une fois sur trois, propose aussi un contrat. */
+  planWave(wave) {
+    const s = this.state;
+    this.plan = this.buildWave(wave);
+    const count = /* @__PURE__ */ new Map();
+    for (const e of this.plan) count.set(e.type, (count.get(e.type) ?? 0) + 1);
+    const groups = [...count].map(([type, n]) => ({ type, n })).sort((a, b) => Number(!!ENEMIES[b.type].boss) - Number(!!ENEMIES[a.type].boss) || ENEMIES[b.type].cost - ENEMIES[a.type].cost);
+    s.nextWave = { wave, groups };
+    s.contract = null;
+    if (offersContract(wave)) {
+      const id = this.rng.pick(Object.keys(CONTRACTS));
+      s.contract = { id, reward: contractReward(id, wave), accepted: false };
+    }
+  }
+  /** Applique un contrat accepté à la vague : vitesse, PV ou renforts. */
+  underContract(queue, id) {
+    const c = CONTRACTS[id];
+    const out = queue.map((e) => ({ ...e, hpMult: e.hpMult * (c.hp ?? 1), ...c.speed ? { haste: c.speed } : {} }));
+    if (c.extra) {
+      const budget = out.reduce((sum, e) => sum + ENEMIES[e.type].cost, 0) * c.extra.share;
+      const n = Math.min(25, Math.max(4, Math.round(budget / ENEMIES[c.extra.type].cost)));
+      const hpMult = out[0]?.hpMult ?? 1;
+      const span = out[out.length - 1]?.at ?? 10;
+      for (let i = 0; i < n; i++) out.push({ type: c.extra.type, pathIdx: this.rng.int(0, this.map.paths.length - 1), at: 2 + i * span * 0.8 / n, hpMult });
+      out.sort((a, b) => a.at - b.at);
+    }
+    return out;
   }
   /** Directeur de menace : ajuste la vague suivante selon la tenue de la défense. */
   adjustThreat() {
@@ -4991,6 +5044,12 @@ var Game = class _Game {
     s.phase = "inter";
     s.phaseTimer = GAME_CONFIG.interDuration;
     s.stats.baseHpByWave.push(s.baseHp);
+    if (s.contract?.accepted) {
+      const won = (s.waveLeaked ?? 0) === 0;
+      if (won) s.scrap += s.contract.reward;
+      this.emit({ t: "contract", won, reward: s.contract.reward });
+    }
+    s.contract = null;
     const bonus = Math.round(waveEndBonus(s.wave) * (1 + 0.1 * rank(s.perks, "prime")));
     s.scrap += bonus;
     this.emit({ t: "income", amount: bonus, wave: s.wave });
@@ -5001,6 +5060,7 @@ var Game = class _Game {
       if (ids.length < 3) ids.push(...this.rng.shuffle(["butin", "renfort", "remise-a-neuf", "tactique"]).slice(0, 3 - ids.length));
       s.rewardChoices = ids;
     }
+    this.planWave(s.wave + 1);
     this.resetAllowance();
   }
   /** Compose la vague n : budget dépensé en ennemis disponibles, boss toutes les X vagues. */
@@ -5076,13 +5136,25 @@ var Game = class _Game {
       atkCd: def.attackCooldown * this.rng.next(),
       spawnCd: def.spawnEvery ?? def.heals?.every ?? 0,
       halted: 0,
-      dotSrc: 0
+      dotSrc: 0,
+      ...entry.haste ? { haste: entry.haste } : {}
     };
     this.placeOnPath(e);
     s.enemies.push(e);
   }
+  /** Distance à parcourir jusqu'à la base, en cases : la route, ou la ligne droite pour un volant. */
+  routeLength(e) {
+    const path = this.map.paths[e.pathIdx];
+    return ENEMIES[e.type].flies ? dist(path[0].x, path[0].y, this.map.base.x, this.map.base.y) : path.length - 1;
+  }
   placeOnPath(e) {
     const path = this.map.paths[e.pathIdx];
+    if (ENEMIES[e.type].flies) {
+      const f2 = Math.min(1, e.d / this.routeLength(e));
+      e.x = path[0].x + (this.map.base.x - path[0].x) * f2;
+      e.y = path[0].y + (this.map.base.y - path[0].y) * f2;
+      return;
+    }
     const i = Math.min(path.length - 2, Math.floor(e.d));
     const f = Math.min(1, e.d - i);
     e.x = path[i].x + (path[i + 1].x - path[i].x) * f;
@@ -5104,20 +5176,20 @@ var Game = class _Game {
       let blockedBy = null;
       if (target) e.halted += dt;
       if (!target) {
-        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed;
-        if (this.mud.has(Math.round(e.y) * this.map.width + Math.round(e.x))) speed *= MAP_CONFIG.mudSlowFactor;
+        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed * (e.haste ?? 1);
+        if (!def.flies && this.mud.has(Math.round(e.y) * this.map.width + Math.round(e.x))) speed *= MAP_CONFIG.mudSlowFactor;
         if (e.slowFor > 0) {
           e.slowFor -= dt;
           speed *= 1 - e.slowFactor;
         }
-        const wall = this.barricadeAhead(e);
+        const wall = def.flies ? null : this.barricadeAhead(e);
         if (wall && e.d + speed * dt >= wall.d - TRAP_CONFIG.blockGap) {
           e.d = Math.max(e.d, wall.d - TRAP_CONFIG.blockGap);
           blockedBy = wall.trap;
         } else e.d += speed * dt;
-        const path = this.map.paths[e.pathIdx];
-        if (!def.boss) s.waveReach = Math.max(s.waveReach ?? 0, e.d / (path.length - 1));
-        if (e.d >= path.length - 1) {
+        const goal = this.routeLength(e);
+        if (!def.boss) s.waveReach = Math.max(s.waveReach ?? 0, e.d / goal);
+        if (e.d >= goal) {
           s.baseHp -= def.leak;
           if (s.baseHp <= 0 && !s.shieldSpent && s.modules.includes("shield")) {
             s.baseHp = 1;
@@ -5210,15 +5282,16 @@ var Game = class _Game {
       if (t.built < 1 || t.hp <= 0) continue;
       const def = TRAPS[t.type];
       if (t.type === "mine") {
-        if (!s.enemies.some((e) => e.hp > 0 && dist(e.x, e.y, t.x, t.y) <= 0.6)) continue;
+        const near = (r) => s.enemies.filter((e) => e.hp > 0 && !ENEMIES[e.type].flies && dist(e.x, e.y, t.x, t.y) <= r);
+        if (!near(0.6).length) continue;
         const dmg = trapDamage(def, s.wave);
-        for (const e of s.enemies) if (e.hp > 0 && dist(e.x, e.y, t.x, t.y) <= def.radius) this.damageEnemy(e, dmg, false, "piege");
+        for (const e of near(def.radius)) this.damageEnemy(e, dmg, false, "piege");
         t.hp = 0;
         this.emit({ t: "blast", x: t.x, y: t.y, radius: def.radius });
       } else if (t.type === "pieux") {
         let n = 0;
         for (const e of s.enemies) {
-          if (e.hp <= 0 || dist(e.x, e.y, t.x, t.y) > def.radius) continue;
+          if (e.hp <= 0 || ENEMIES[e.type].flies || dist(e.x, e.y, t.x, t.y) > def.radius) continue;
           n++;
           this.damageEnemy(e, trapDamage(def, s.wave) * dt, false, "piege");
           if (e.slowFor <= 0 || def.slow >= e.slowFactor) {
@@ -5339,9 +5412,9 @@ var Game = class _Game {
       let target = null;
       let score = -Infinity;
       for (const e of s.enemies) {
-        if (e.hp <= 0) continue;
+        if (e.hp <= 0 || !stats.hitsAir && ENEMIES[e.type].flies) continue;
         if (!inShape(stats, t.facing, t.x, t.y, e.x, e.y)) continue;
-        const v = t.targeting === "first" ? e.d - this.map.paths[e.pathIdx].length : t.targeting === "strong" ? e.hp + e.shield : t.targeting === "weak" ? -(e.hp + e.shield) : ENEMIES[e.type].speed * 1e3 + e.d;
+        const v = t.targeting === "first" ? e.d - this.routeLength(e) : t.targeting === "strong" ? e.hp + e.shield : t.targeting === "weak" ? -(e.hp + e.shield) : ENEMIES[e.type].speed * 1e3 + e.d;
         if (v > score) {
           score = v;
           target = e;
@@ -5400,7 +5473,7 @@ var Game = class _Game {
       const railBonus = cold && t.type === "baliste" && stats.shape === "line" ? 1.5 : 0;
       const arcBonus = cold && t.type === "foudre" ? 1 : 0;
       if (railBonus || arcBonus) this.emit({ t: "combo", x: tx, y: ty, radius: 0.6, label: railBonus ? "Surport\xE9e" : "Conduction" });
-      const victims = stats.shape === "line" ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range + railBonus, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
+      const victims = stats.shape === "line" ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range + railBonus, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && (stats.hitsAir || !ENEMIES[e.type].flies) && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
       for (const e of victims) strike(e, damage);
       let chain;
       if (stats.chain > 0) {
@@ -6039,7 +6112,12 @@ var Game = class _Game {
       }
       case "ready":
         if (s.phase === "wave") return "La vague est en cours.";
+        if (s.wave > 0) s.scrap += earlyLaunchBonus(s.phaseTimer);
         s.phaseTimer = 0;
+        return null;
+      case "contract":
+        if (s.phase === "wave" || !s.contract) return "Aucun contrat propos\xE9.";
+        s.contract.accepted = cmd.accept === true;
         return null;
     }
     return "Commande inconnue.";

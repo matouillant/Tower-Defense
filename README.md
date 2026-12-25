@@ -23,7 +23,10 @@ Tower defense coopératif à 2 joueurs, jouable dans le navigateur (ordinateur e
 - **3 niveaux de difficulté** (Normal, Difficile par défaut, Cauchemar), choisis par le stratège dans le salon ou pour la partie suivante.
 - **Prime de fin de vague** croissante ; la partie se met en pause dès qu'on quitte l'onglet ou la fenêtre.
 - **Dépôt avancé** : bâtiment où le héros décharge ses ressources sans retourner à la base.
-- **13 types d'ennemis** variés en vitesse, taille, blindage et attaque (essaim, artilleur qui s'arrête pour tirer, sapeur kamikaze, soigneur, blindé, golem…) et 3 boss.
+- **Ennemis volants** (Guêpe dès la vague 4, Frelon dès la vague 9) : ils vont droit vers la base, ignorent la route et les pièges. Le Canon à plasma ne les touche qu'en voie Précision ou Rafale ; les autres tourelles les touchent.
+- **Prochaine vague annoncée** : icônes et nombres avant le lancement, détail d'un appui. **Contrats** une vague sur trois (hors boss) : vague durcie contre une prime, versée si le Dôme ne perd aucun PV. **Prime de lancement anticipé** : 0,8 ressource par seconde d'attente abandonnée.
+- **Unités animées** : pattes, chenilles, ailes, rotors et réacteurs, 8 images par cycle ; ombres au sol indépendantes de la rotation ; les ennemis se répartissent sur la largeur de la route.
+- **15 types d'ennemis** variés en vitesse, taille, blindage et attaque (essaim, artilleur qui s'arrête pour tirer, sapeur kamikaze, soigneur, blindé, golem…) et 3 boss.
 - **Menu de partie** : rejouer (nouvelle carte ou même carte), quitter vers l'accueil, plein écran (touche F).
 - **Code de partie** à 5 caractères : on rejoint avant le lancement, ou en cours de partie pour remplacer l'IA.
 
@@ -97,6 +100,7 @@ Tout se règle dans `shared/src/config/`, sans toucher au code :
 | `towers.ts` | Tours, arbres d'amélioration à branches exclusives, synergies |
 | `enemies.ts` | Ennemis, boss, formules de montée en puissance des vagues |
 | `game.ts` | Économie, réparation et usure, héros et son arbre, pièges, récompenses |
+| `contracts.ts` | Contrats, primes, prime de lancement anticipé |
 | `map.ts` | Taille de carte, chemins, emplacements, gisements, critères de validité |
 | `sim/ai.ts` | Réglages des trois postures de l'IA (`POSTURES`) |
 
@@ -118,6 +122,6 @@ Ces chiffres n'ont pas encore été réglés par des parties réelles. Le jeu to
 - Pas de pause ni de ralenti à l'arrivée d'un nouveau joueur.
 - Le « changement de mode » d'une tour se limite au choix de la cible.
 - Le chemin des ennemis n'est pas modifiable par les joueurs.
-- Illustrations originales en SVG (`client/src/art/`), pas encore de sons ni de musique.
+- Illustrations originales en SVG (`client/src/art/`). Les planches d'animation (`client/src/art/anim/`) sont générées : après avoir modifié un dessin d'unité, lancer `node tools/art/animate.mjs`.
 - Plein écran : indisponible sur iPhone (limite de Safari) ; ajouter le jeu à l'écran d'accueil (PWA) donne le même effet.
-- Sur téléphone : glisser pour déplacer la carte, pincer pour zoomer ; l'affichage n'est pas encore net sur les écrans haute densité.
+- Sur téléphone : glisser pour déplacer la carte, pincer pour zoomer.
