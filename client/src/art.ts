@@ -6,6 +6,7 @@ import bouclier from './art/bouclier.svg';
 import brute from './art/brute.svg';
 import canon_base from './art/canon_base.svg';
 import canon_head from './art/canon_head.svg';
+import belier from './art/belier.svg';
 import colosse from './art/colosse.svg';
 import deposit from './art/deposit.svg';
 import dig from './art/dig.svg';
@@ -43,6 +44,7 @@ export const ART: Record<string, { url: string; size: number }> = {
   runner: { url: runner, size: 256 },
   brute: { url: brute, size: 256 },
   bouclier: { url: bouclier, size: 256 },
+  belier: { url: belier, size: 512 },
   colosse: { url: colosse, size: 512 },
   reine: { url: reine, size: 512 },
   base: { url: base, size: 512 },

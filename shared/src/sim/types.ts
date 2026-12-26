@@ -41,7 +41,14 @@ export interface TowerState {
   /** Dégâts infligés et ennemis achevés depuis la pose (bilan de fin de partie). */
   dealt: number;
   kills: number;
+  /** Arme absorbée par fusion : elle tire en plus de la première, depuis le même emplacement. */
+  second?: SecondGun;
+  /** Charge de l'attaque ultime, en secondes (dernière évolution seulement). */
+  ult?: number;
 }
+
+/** Ce qu'il faut pour tirer : une tour, ou l'arme qu'elle a absorbée. */
+export type SecondGun = Pick<TowerState, 'type' | 'path' | 'rangeLvl' | 'facing' | 'cooldown' | 'ammo' | 'focusId' | 'focus'>;
 
 export interface EnemyState {
   id: number;
@@ -71,6 +78,9 @@ export interface EnemyState {
   dotSrc: number;
   /** Accélération due à un contrat (absent = 1). */
   haste?: number;
+  /** Bélier : charges déjà déclenchées, et temps restant de la charge en cours. */
+  charged?: number;
+  charge?: number;
   /** Meneur : accélère et protège les ennemis proches (voir LEADER). */
   leader?: boolean;
 }
@@ -189,6 +199,8 @@ export interface GameState {
   won: boolean;
   /** Talents du stratège appliqués à la partie. */
   perks: Perks;
+  /** Éliminations en chaîne : nombre en cours, et temps restant pour la prolonger. */
+  chain: { n: number; left: number };
   /** Ennemi désigné par le stratège : toute tour qui peut l'atteindre le vise en priorité. */
   markedEnemy: number | null;
   /** Composition de la vague à venir, visible pendant la préparation. */
@@ -209,6 +221,8 @@ export interface GameStats {
   baseHpStart: number;
   /** Menace la plus haute atteinte. */
   maxThreat: number;
+  /** Plus longue série d’éliminations en chaîne. */
+  bestChain?: number;
   /** Dégâts et ennemis achevés, par source : type de tourelle, « hero », « competence », « piege ». */
   bySource: Record<string, { damage: number; kills: number }>;
   kills: number;
@@ -229,7 +243,12 @@ export type GameEvent =
   | { t: 'skill'; id: SkillId; x: number; y: number }
   | { t: 'combo'; x: number; y: number; label: string; radius: number }
   /** `chain` : positions successives des rebonds de la foudre, à plat [x1, y1, x2, y2, …]. */
-  | { t: 'shot'; kind: TowerTypeId; fx: number; fy: number; tx: number; ty: number; splash: number; chain?: number[]; hero?: boolean }
+  | { t: 'shot'; kind: TowerTypeId; fx: number; fy: number; tx: number; ty: number; splash: number; chain?: number[]; hero?: boolean; second?: boolean }
+  | { t: 'chain'; n: number; bonus: number; x: number; y: number }
+  | { t: 'charge'; x: number; y: number }
+  | { t: 'fuse'; x: number; y: number; name: string }
+  /** Attaque ultime ; `hits` : positions touchées, à plat [x1, y1, …]. */
+  | { t: 'ultimate'; kind: TowerTypeId; x: number; y: number; radius: number; angle: number; hits: number[] }
   | { t: 'income'; amount: number; wave: number }
   | { t: 'contract'; won: boolean; reward: number }
   | { t: 'heal'; x: number; y: number; radius: number }
@@ -249,6 +268,8 @@ export type StrategistCommand =
   | { c: 'respec'; towerId: number }
   | { c: 'sell'; towerId: number }
   | { c: 'moveTower'; towerId: number; slotId: number }
+  /** Fusionner : la tour `fromId` est absorbée par la tour `towerId`. */
+  | { c: 'fuse'; towerId: number; fromId: number }
   | { c: 'targeting'; towerId: number; mode: Targeting }
   | { c: 'rotate'; towerId: number; facing: number }
   | { c: 'trap'; x: number; y: number; type: TrapTypeId }

@@ -7,7 +7,7 @@ Tower defense coopératif à 2 joueurs, jouable dans le navigateur (ordinateur e
 - **Stratège** : pose les tours, choisit leurs voies d'amélioration et les pièges, pilote l'IA.
 - **Héros-réparateur** : répare, ramasse, récolte, recharge, recycle. Joué par un humain **ou par l'IA**.
 - **Une seule ressource** pour construire, améliorer et réparer.
-- **Cartes aléatoires** à partir d'une seed, **vagues infinies**, un boss toutes les 10 vagues.
+- **Cartes aléatoires** à partir d'une seed, **vagues infinies**, un mini-boss (le Bélier, qui charge à deux reprises) aux vagues 5, 15, 25… et un boss toutes les 10 vagues.
 - **6 tourelles** (Canon, Givre, Baliste, Bobine Tesla, Rayon focalisé, Relais tactique) + le Dépôt avancé, chacune avec un arbre d'amélioration à 4 niveaux et des voies exclusives ; le bouton « Voir l'arbre » les détaille.
 - **Zones de tir variées** : circulaires ; le Canon à rails pivote à 360° et son trait transperce tous les ennemis alignés ; la zone s'affiche au clic sur une tour et avant la pose.
 - **Campagne** : 6 missions à objectifs (vagues à tenir, budget serré, base fragile, tourelles imposées), notées de 1 à 3 étoiles ; chaque mission débloque la suivante.
@@ -28,6 +28,11 @@ Tower defense coopératif à 2 joueurs, jouable dans le navigateur (ordinateur e
 - **Accueil** : posé sur le terrain de la prochaine partie, avec une bataille de démonstration (`client/src/demo.ts`). « Jouer » y entre sans redessiner le décor.
 - **L'essaim s'adapte** (dès la vague 5) : la composition des vagues penche vers ce que la défense gère mal, et le jeu prévient. Réglages : `ADAPT` dans `enemies.ts`.
 - **Cible prioritaire** : toucher un ennemi le désigne à toutes les tours qui peuvent l'atteindre ; le toucher encore annule.
+- **Départ immédiat** : une tourelle est offerte et la première vague part seule au bout de 4 s. Rythme : `gameSpeed`, `firstPrep`, `interDuration` dans `game.ts` ; les retardataires d'une vague pressent le pas (`rush` dans `enemies.ts`).
+- **Fusion** : glisser une tourelle sur une autre (ou « Gérer › Fusionner avec »). La tour restante garde les deux armes, +25 % de dégâts, 15 combinaisons nommées. Définitif. Réglages : `FUSION` dans `fusion.ts`.
+- **Évolution finale** (niveau 4) : la tourelle lance seule une attaque ultime propre à son type, au plus toutes les 10 s. Réglages : `ULTIMATE`.
+- **Chaînes d'éliminations** : les éliminations rapprochées rapportent des ressources aux paliers 8, 15, 25, 40 et 60. Réglages : `CHAIN`.
+- **Sensations** : ralenti et coup de zoom à la mort d'un boss, vibrations sur Android (désactivables dans les réglages ; Safari sur iPhone ne les propose pas).
 - **Meneurs** (dès la vague 3) : ils accélèrent leur troupe et lui épargnent la moitié des dégâts ; leur mort la foudroie et la ralentit. La cible désignée subit 50 % de dégâts en plus. Réglages : `LEADER` et `MARK_BONUS` dans `enemies.ts`.
 - **Ennemis volants** (Guêpe dès la vague 4, Frelon dès la vague 9) : ils vont droit vers la base, ignorent la route et les pièges. Le Canon à plasma ne les touche qu'en voie Précision ou Rafale ; les autres tourelles les touchent.
 - **Prochaine vague annoncée** : icônes et nombres avant le lancement, détail d'un appui. **Contrats** une vague sur trois (hors boss) : vague durcie contre une prime, versée si le Dôme ne perd aucun PV. **Prime de lancement anticipé** : 0,8 ressource par seconde d'attente abandonnée.
@@ -39,7 +44,7 @@ Tower defense coopératif à 2 joueurs, jouable dans le navigateur (ordinateur e
 
 ## Modules, synergies et compétences
 
-Après chaque cinquième vague, hors fin de mission, le stratège choisit une carte parmi trois. Le premier choix est appliqué si le compte à rebours expire. Les sept modules durent jusqu’à la fin de la partie. Une fois la réserve presque épuisée, les anciennes récompenses complètent le tirage. Le menu indique les modules actifs et les compétences.
+Toutes les deux vagues, hors fin de mission, le stratège choisit une carte parmi trois. Le premier choix est appliqué si le compte à rebours expire. Les sept modules durent jusqu’à la fin de la partie. Une fois la réserve presque épuisée, les anciennes récompenses complètent le tirage. Le menu indique les modules actifs et les compétences.
 
 | Action de Boulon | Effet | Recharge |
 | --- | --- | --- |
@@ -105,6 +110,7 @@ Tout se règle dans `shared/src/config/`, sans toucher au code :
 | Fichier | Contenu |
 | --- | --- |
 | `towers.ts` | Tours, arbres d'amélioration à branches exclusives, synergies |
+| `fusion.ts` | Fusions, attaques ultimes, chaînes d'éliminations |
 | `enemies.ts` | Ennemis, boss, formules de montée en puissance des vagues |
 | `game.ts` | Économie, réparation et usure, héros et son arbre, pièges, récompenses |
 | `contracts.ts` | Contrats, primes, prime de lancement anticipé |

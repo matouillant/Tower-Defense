@@ -2,7 +2,7 @@
  * Contrats : avant certaines vagues, le stratège peut accepter de durcir la suivante contre une prime.
  * La prime n'est versée que si le Dôme ne perd aucun PV pendant la vague : c'est un pari sur sa défense.
  */
-import { isBossWave } from './enemies';
+import { hasBoss } from './enemies';
 
 export type ContractId = 'frenesie' | 'carapace' | 'raid' | 'nuee';
 
@@ -26,7 +26,7 @@ export const CONTRACTS: Record<ContractId, ContractDef> = {
 };
 
 /** Une vague sur trois, hors boss. */
-export const offersContract = (wave: number) => wave >= 3 && wave % 3 === 0 && !isBossWave(wave);
+export const offersContract = (wave: number) => wave >= 3 && wave % 3 === 0 && !hasBoss(wave);
 export const contractReward = (id: ContractId, wave: number) => Math.round((40 + 10 * wave) * CONTRACTS[id].pay);
 
 /** Prime de lancement anticipé : ressources par seconde de préparation abandonnée. */

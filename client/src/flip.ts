@@ -31,7 +31,7 @@ export function flipState(s: GameState): GameState {
   return {
     ...s,
     // Orientation en huitièmes de tour : le symétrique par rapport à la diagonale est 90° − angle.
-    towers: s.towers.map((t) => ({ ...at(t), facing: (10 - t.facing) % 8 })),
+    towers: s.towers.map((t) => ({ ...at(t), facing: (10 - t.facing) % 8, ...(t.second ? { second: { ...t.second, facing: (10 - t.second.facing) % 8 } } : {}) })),
     enemies: s.enemies.map(at),
     pickups: s.pickups.map(at),
     traps: (s.traps ?? []).map(at),
@@ -44,5 +44,6 @@ export function flipEvent(e: GameEvent): GameEvent {
     const chain = e.chain?.map((_, i, a) => a[i % 2 ? i - 1 : i + 1]);
     return { ...e, fx: e.fy, fy: e.fx, tx: e.ty, ty: e.tx, ...(chain ? { chain } : {}) };
   }
+  if (e.t === 'ultimate') return { ...at(e), angle: Math.PI / 2 - e.angle, hits: e.hits.map((_, i, a) => a[i % 2 ? i - 1 : i + 1]) };
   return 'x' in e ? at(e) : e;
 }

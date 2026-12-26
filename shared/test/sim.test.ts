@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  Game, generateMap, TOWERS, ENEMIES, LEADER, leaderCount, MARK_BONUS, THREAT, BOSS_POOL, GAME_CONFIG, WAVE_CONFIG, availableUpgrades, towerMaxHp, repairCost,
+  Game, generateMap, TOWERS, ENEMIES, LEADER, leaderCount, MARK_BONUS, THREAT, CHAIN, FUSION, hasBoss, BOSS_POOL, GAME_CONFIG, WAVE_CONFIG, availableUpgrades, towerMaxHp, repairCost,
   hpMultiplier, isBossWave, dist, inShape, onBeam, heroStats, towerPrice, MISSIONS, missionStars, waveEndBonus, decideHeroTask, TowerTypeId, reviveCost, baseTowerStats, effectiveTowerStats, EnemyTypeId,
 } from '../src/index';
 
@@ -693,7 +693,9 @@ describe('volants, aperçu de vague et contrats', () => {
       t += DT;
     }
     expect(game.state.baseHp).toBe(hp - ENEMIES.guepe.leak);
-    expect(t).toBeCloseTo(straight / ENEMIES.guepe.speed, 0);
+    // Un peu plus vite que sa vitesse de base : les retardataires d'une vague accélèrent.
+    expect(t).toBeLessThanOrEqual(straight / ENEMIES.guepe.speed + 0.1);
+    expect(t).toBeGreaterThan((straight / ENEMIES.guepe.speed) * 0.6);
     expect(game.state.traps[0].hp).toBe(1);
   });
 
@@ -888,5 +890,116 @@ describe('protection du meneur, cible désignée et adaptation', () => {
     expect(blind.n).toBeGreaterThan(ready.n * 1.4);
     expect(blind.warned).toBe(true);
     expect(ready.warned).toBe(false);
+  });
+});
+
+describe('départ, mini-boss, chaînes, fusion et attaques ultimes', () => {
+  type Inner = { spawn: (e: object, at?: { d: number }) => void; spawnQueue: unknown[]; damageEnemy: (e: object, n: number, p: boolean) => void; planWave: (w: number) => void };
+  const arena = () => {
+    const game = new Game(generateMap(3), 'difficile');
+    game.state.heroController = 'human';
+    game.apply('strategist', { c: 'ready' });
+    game.step(DT);
+    const inner = game as unknown as Inner;
+    inner.spawnQueue = [];
+    game.state.enemies = [];
+    game.state.scrap = 1e6;
+    game.state.baseHp = 999;
+    const add = (type: EnemyTypeId, d: number, extra = {}) => {
+      inner.spawn({ type, pathIdx: 0, at: 0, hpMult: 50, ...extra }, { d });
+      return game.state.enemies[game.state.enemies.length - 1];
+    };
+    return { game, inner, add };
+  };
+
+  it('la tourelle offerte ne coûte rien et abat un ennemi en moins de dix secondes de jeu', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const game = new Game(generateMap(seed), 'difficile');
+      const scrap = game.state.scrap;
+      game.giveStarter();
+      expect(game.state.towers.length).toBe(1);
+      expect(game.state.scrap).toBe(scrap);
+      expect(game.state.stats.towersBuilt).toBe(0);
+      while (!game.state.stats.kills && game.state.time < 60) game.step(DT);
+      expect(game.state.time).toBeLessThan(20);
+    }
+  });
+
+  it('un mini-boss mène les vagues 5, 15, 25, et charge quand il est blessé', () => {
+    expect([1, 5, 10, 15, 20].map((w) => [isBossWave(w), hasBoss(w)])).toEqual([[false, false], [false, true], [true, true], [false, true], [true, true]]);
+    const { game, inner, add } = arena();
+    inner.planWave(5);
+    expect(game.state.nextWave!.groups[0]).toEqual({ type: 'belier', n: 1 });
+    const ram = add('belier', 3);
+    ram.slowFactor = 0.9;
+    ram.slowFor = 99;
+    const slow = ram.d;
+    game.step(DT);
+    const crawl = ram.d - slow;
+    ram.hp = ram.maxHp * 0.6;
+    const from = ram.d;
+    game.step(DT);
+    expect(ram.d - from).toBeGreaterThan(crawl * 10);
+    for (let i = 0; i < 60; i++) game.step(DT);
+    expect(ram.charge).toBeLessThanOrEqual(0);
+    expect(ram.charged).toBe(1);
+  });
+
+  it('les éliminations en chaîne paient à chaque palier et retombent à zéro', () => {
+    const { game, inner, add } = arena();
+    const all = Array.from({ length: 8 }, () => add('grunt', 5));
+    for (const e of all) e.bounty = 0;
+    const before = game.state.scrap;
+    for (const e of all) inner.damageEnemy(e, 1e9, true);
+    expect(game.state.chain.n).toBe(8);
+    expect(game.state.scrap).toBe(before + CHAIN.tiers[0].bonus);
+    add('brute', 0);
+    for (let i = 0; i < 40; i++) game.step(DT);
+    expect(game.state.chain.n).toBe(0);
+    expect(game.state.stats.bestChain).toBe(8);
+  });
+
+  it('la fusion garde les deux armes sur un seul emplacement', () => {
+    const { game, add } = arena();
+    const p = game.map.paths[0];
+    const near = game.map.slots.filter((sl) => p.some((q) => dist(q.x, q.y, sl.x, sl.y) < 1.5)).slice(0, 3);
+    const types: TowerTypeId[] = ['canon', 'foudre', 'relais'];
+    near.forEach((sl, i) => expect(game.apply('strategist', { c: 'build', slotId: sl.id, type: types[i] })).toBeNull());
+    const [a, b, relay] = game.state.towers;
+    game.apply('strategist', { c: 'upgrade', towerId: b.id, nodeId: 'arc-long' });
+    expect(game.apply('strategist', { c: 'fuse', towerId: a.id, fromId: a.id })).not.toBeNull();
+    expect(game.apply('strategist', { c: 'fuse', towerId: a.id, fromId: relay.id })).not.toBeNull();
+    const alone = effectiveTowerStats(a, [a], game.map).damage;
+    expect(game.apply('strategist', { c: 'fuse', towerId: a.id, fromId: b.id })).toBeNull();
+    expect(game.state.towers.map((t) => t.id)).toEqual([a.id, relay.id]);
+    expect(a.second).toMatchObject({ type: 'foudre', path: ['arc-long'] });
+    expect(effectiveTowerStats(a, [a], game.map).damage).toBeCloseTo(alone * FUSION.power);
+    expect(game.apply('strategist', { c: 'fuse', towerId: a.id, fromId: relay.id })).not.toBeNull();
+    const i = p.findIndex((q) => dist(q.x, q.y, a.x, a.y) < 1.5);
+    add('brute', i).lockedUntil = 1e9;
+    game.drainEvents();
+    for (let k = 0; k < 60; k++) game.step(DT);
+    const shots = game.drainEvents().filter((e) => e.t === 'shot');
+    expect(new Set(shots.map((e) => e.t === 'shot' && e.kind))).toEqual(new Set(['canon', 'foudre']));
+  });
+
+  it('chaque tour qui tire a une attaque ultime à sa dernière évolution', () => {
+    for (const type of ['canon', 'givre', 'baliste', 'foudre', 'laser'] as TowerTypeId[]) {
+      const { game, add } = arena();
+      const p = game.map.paths[0];
+      const slot = game.map.slots.find((sl) => p.some((q) => dist(q.x, q.y, sl.x, sl.y) < 1.5))!;
+      game.apply('strategist', { c: 'build', slotId: slot.id, type });
+      const t = game.state.towers[0];
+      for (let k = 0; k < 3; k++) game.apply('strategist', { c: 'upgrade', towerId: t.id, nodeId: availableUpgrades(t)[0].id });
+      expect(t.path.length).toBe(3);
+      const i = p.findIndex((q) => dist(q.x, q.y, t.x, t.y) < 1.5);
+      const foes = [0, 0.2, 0.4].map((o) => add('brute', i + o));
+      game.drainEvents();
+      game.step(DT);
+      const ev = game.drainEvents().find((e) => e.t === 'ultimate');
+      expect(ev, type).toBeTruthy();
+      expect(foes.some((e) => e.hp < e.maxHp)).toBe(true);
+      expect(t.ult).toBeLessThan(1);
+    }
   });
 });

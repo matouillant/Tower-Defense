@@ -4338,6 +4338,7 @@ var ENEMIES = {
   golem: { id: "golem", name: "Golem", desc: "Un mur de roche qui avance. \xC9norm\xE9ment de PV.", hp: 420, shield: 0, speed: 0.5, attack: 30, attackRange: 2, attackCooldown: 2, bounty: 32, cost: 14, fromWave: 12, leak: 4, size: 1.45 },
   guepe: { id: "guepe", name: "Gu\xEApe", desc: "Vole droit vers la base, sans suivre la route.", hp: 26, shield: 0, speed: 0.95, attack: 4, attackRange: 1.4, attackCooldown: 1, bounty: 6, cost: 3, fromWave: 4, leak: 1, size: 0.78, weight: 1.6, flies: true },
   frelon: { id: "frelon", name: "Frelon", desc: "Bombardier volant : r\xE9sistant, il tire sur les tours en passant.", hp: 150, shield: 0, speed: 0.6, attack: 15, attackRange: 2.4, attackCooldown: 1.8, bounty: 18, cost: 8, fromWave: 9, leak: 2, size: 1.15, weight: 0.8, flies: true },
+  belier: { id: "belier", name: "B\xE9lier", desc: "Mini-boss : bless\xE9, il charge \xE0 toute allure, insensible au froid.", hp: 500, shield: 0, speed: 0.55, attack: 24, attackRange: 1.8, attackCooldown: 1.6, bounty: 80, cost: 0, fromWave: 0, leak: 5, boss: true, charges: true, size: 1.6 },
   colosse: { id: "colosse", name: "Colosse", desc: "Boss : une masse de m\xE9tal.", hp: 1600, shield: 0, speed: 0.45, attack: 40, attackRange: 2.4, attackCooldown: 2, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, size: 1.9 },
   reine: { id: "reine", name: "Reine de l\u2019essaim", desc: "Boss : bouclier, et fait na\xEEtre des coureurs.", hp: 1100, shield: 300, speed: 0.6, attack: 15, attackRange: 2, attackCooldown: 1.5, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, spawns: "runner", spawnEvery: 2.5, size: 1.8 },
   sentinelle: { id: "sentinelle", name: "Sentinelle", desc: "Boss : armur\xE9e, canon \xE0 tr\xE8s longue port\xE9e, s\u2019arr\xEAte pour tirer.", hp: 1300, shield: 0, speed: 0.4, attack: 26, attackRange: 5.2, attackCooldown: 2.4, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, armor: 6, halts: true, size: 1.85 }
@@ -4379,6 +4380,9 @@ var BOSS_POOL = ["colosse", "reine", "sentinelle"];
 var WAVE_CONFIG = {
   /** Un boss toutes les X vagues. */
   bossEvery: 10,
+  /** Un mini-boss à mi-chemin entre deux boss (vagues 5, 15, 25…). */
+  miniBossId: "belier",
+  miniEscortBudget: 0.7,
   /** Budget de la vague n = baseBudget * budgetGrowth^(n-1). */
   baseBudget: 36,
   budgetGrowth: 1.15,
@@ -4395,8 +4399,10 @@ var WAVE_CONFIG = {
   /** Garde-fou de performance : au-delà, le budget restant est converti en PV supplémentaires. */
   maxEnemiesPerWave: 60,
   /** Durée visée d'apparition d'une vague, et intervalle minimal entre deux ennemis. */
-  spawnWindow: 22,
+  spawnWindow: 15,
   minSpawnInterval: 0.25,
+  /** Une fois toute la vague sortie, les retardataires accélèrent : pas de fin de vague qui traîne. */
+  rush: { after: 6, perSecond: 0.05, max: 0.7 },
   /** Un tireur ne s'arrête que ce temps (en secondes) : ensuite il avance en tirant, pour qu'une vague ne reste jamais bloquée. */
   haltMax: 8,
   /** Vague de boss : budget d'escorte réduit, PV du boss multipliés à chaque apparition. */
@@ -4433,6 +4439,9 @@ var THREAT = {
 };
 var difficultyHp = (d, wave) => DIFFICULTIES[d].hp * Math.pow(DIFFICULTIES[d].hpPerWave, Math.max(0, wave - 1));
 var isBossWave = (wave, cfg = WAVE_CONFIG) => wave > 0 && wave % cfg.bossEvery === 0;
+var isMiniBossWave = (wave, cfg = WAVE_CONFIG) => wave > 0 && wave % cfg.bossEvery === cfg.bossEvery / 2;
+var hasBoss = (wave) => isBossWave(wave) || isMiniBossWave(wave);
+var CHARGE = { speed: 2.6, duration: 2.2 };
 
 // shared/src/config/contracts.ts
 var CONTRACTS = {
@@ -4441,10 +4450,62 @@ var CONTRACTS = {
   raid: { id: "raid", name: "Raid a\xE9rien", desc: "Une escadrille de Gu\xEApes s\u2019ajoute \xE0 la vague.", extra: { type: "guepe", share: 0.35 }, pay: 1 },
   nuee: { id: "nuee", name: "Nu\xE9e", desc: "Un essaim tr\xE8s nombreux s\u2019ajoute \xE0 la vague.", extra: { type: "essaim", share: 0.4 }, pay: 1 }
 };
-var offersContract = (wave) => wave >= 3 && wave % 3 === 0 && !isBossWave(wave);
+var offersContract = (wave) => wave >= 3 && wave % 3 === 0 && !hasBoss(wave);
 var contractReward = (id, wave) => Math.round((40 + 10 * wave) * CONTRACTS[id].pay);
 var EARLY_LAUNCH_PER_SEC = 0.8;
 var earlyLaunchBonus = (phaseTimer) => Math.max(0, Math.floor(phaseTimer * EARLY_LAUNCH_PER_SEC));
+
+// shared/src/config/fusion.ts
+var FUSION = {
+  cost: 40,
+  /** Dégâts des deux armes après la fusion. */
+  power: 1.25,
+  /** Part des PV de la tour absorbée qui s'ajoute à celle qui reste. */
+  hpShare: 0.5
+};
+var PAIRS = {
+  "canon+canon": "Canon jumel\xE9",
+  "givre+givre": "Double z\xE9ro",
+  "baliste+baliste": "Rails crois\xE9s",
+  "foudre+foudre": "Tesla g\xE9ante",
+  "laser+laser": "Rayon binaire",
+  "canon+givre": "Cryo-canon",
+  "baliste+canon": "Briseur",
+  "canon+foudre": "Canon orage",
+  "canon+laser": "Forge stellaire",
+  "baliste+givre": "Lance polaire",
+  "foudre+givre": "Temp\xEAte blanche",
+  "givre+laser": "Prisme glac\xE9",
+  "baliste+foudre": "Rail tonnerre",
+  "baliste+laser": "Aiguille solaire",
+  "foudre+laser": "Couronne ionique"
+};
+var fusionName = (a, b) => PAIRS[[a, b].sort().join("+")] ?? "Tourelle fusionn\xE9e";
+var ULTIMATE = {
+  /** Nombre d'améliorations de la dernière évolution. */
+  level: 3,
+  every: 10,
+  /** Ennemis à portée pour la déclencher (un boss suffit). */
+  minTargets: 3,
+  reach: 1.25,
+  minRadius: 3.4,
+  /** Dégâts : secondes de tir de la tour, délivrées d'un coup à chaque cible. */
+  burst: 2.5,
+  /** Le rail les délivre sur une ligne : il frappe plus fort. */
+  lineBurst: 5,
+  floor: 70,
+  names: { canon: "D\xE9luge", givre: "\xC8re glaciaire", baliste: "Frappe absolue", foudre: "Jugement du ciel", laser: "\xC9ruption", relais: "Second souffle", depot: "" }
+};
+var CHAIN = {
+  window: 1.6,
+  tiers: [
+    { n: 8, bonus: 8 },
+    { n: 15, bonus: 15 },
+    { n: 25, bonus: 30 },
+    { n: 40, bonus: 50 },
+    { n: 60, bonus: 80 }
+  ]
+};
 
 // shared/src/config/meta.ts
 var TALENTS = {
@@ -4483,13 +4544,19 @@ var missionById = (id) => MISSIONS.find((m) => m.id === id) ?? null;
 // shared/src/config/game.ts
 var GAME_CONFIG = {
   tickRate: 20,
-  /** Rythme de base : 1 seconde réelle = 1,2 seconde de jeu (avant le choix x1,5 / x2 / x3). */
-  gameSpeed: 1.2,
+  /** Rythme de base : 1 seconde réelle = 1,5 seconde de jeu (avant le choix x1,5 / x2 / x3). */
+  gameSpeed: 1.5,
   snapshotRate: 10,
   baseHp: 15,
-  startScrap: 160,
+  startScrap: 190,
   prepDuration: 30,
-  interDuration: 20,
+  /** Première vague d'une partie : la tourelle offerte est déjà en place, on entre dans l'action tout de suite. */
+  firstPrep: 4,
+  interDuration: 14,
+  /** Entre deux vagues quand il faut choisir un bonus. */
+  rewardDuration: 24,
+  /** Un bonus à choisir toutes les X vagues. */
+  rewardEvery: 2,
   // --- Économie : une seule ressource pour construire, améliorer et réparer ---
   /** Part de la prime versée directement au stock ; le reste tombe au sol et doit être ramassé. */
   directBountyShare: 0.4,
@@ -4693,10 +4760,18 @@ function effectiveTowerStats(tower, towers, map, modules = []) {
   if (aDamage) stats.damage *= 1 + Math.min(AURA_CAP.damage, aDamage);
   if (aRate) stats.cooldown *= 1 - Math.min(AURA_CAP.rate, aRate);
   if (aReach) stats.range += Math.min(AURA_CAP.reach, aReach);
+  if (tower.second) stats.damage *= FUSION.power;
   return stats;
 }
 var AURA_CAP = { damage: 0.7, rate: 0.4, reach: 1.2 };
-var towerMaxHp = (tower) => baseTowerStats(tower).maxHp * tower.maxHpFactor;
+var towerMaxHp = (tower) => (baseTowerStats(tower).maxHp + (tower.second ? baseTowerStats(tower.second).maxHp * FUSION.hpShare : 0)) * tower.maxHpFactor;
+function fusionBlock(a, b) {
+  if (!a || !b || a.id === b.id) return "Choisis deux tours diff\xE9rentes.";
+  if (a.second || b.second) return "Une tour fusionn\xE9e ne peut pas fusionner de nouveau.";
+  if (a.hp <= 0 || b.hp <= 0) return "R\xE9pare d\u2019abord les deux tours.";
+  if (baseTowerStats(a).damage <= 0 || baseTowerStats(b).damage <= 0) return "Seules deux tours qui tirent peuvent fusionner.";
+  return null;
+}
 function heroStats(upgrades, perks) {
   let stats = {
     maxHp: HERO_CONFIG.maxHp,
@@ -4904,6 +4979,7 @@ var Game = class _Game {
       toSpawn: 0,
       bossesKilled: 0,
       won: false,
+      chain: { n: 0, left: 0 },
       markedEnemy: null,
       nextWave: null,
       contract: null,
@@ -4932,6 +5008,27 @@ var Game = class _Game {
   mud;
   /** Champs de distance (BFS) vers une case, pour le déplacement du héros. La carte est fixe : cache permanent. */
   fields = /* @__PURE__ */ new Map();
+  /** Tourelle offerte au départ, posée là où elle verra passer les premiers ennemis : l'action commence tout de suite. */
+  giveStarter() {
+    const s = this.state;
+    const type = "canon";
+    const base2 = TOWERS[type].base;
+    const early = this.map.paths.flatMap((p) => p.slice(2, 9));
+    const seen = (sl) => early.filter((q) => dist(q.x, q.y, sl.x, sl.y) <= base2.range).length;
+    const slot = [...this.map.slots].sort((a, b) => seen(b) - seen(a) || a.id - b.id)[0];
+    if (!slot || s.towers.length) return;
+    const allowed = missionById(s.mission?.id)?.towers;
+    if (!allowed || allowed.includes(type)) {
+      const before = s.scrap;
+      s.scrap = Infinity;
+      this.apply("strategist", { c: "build", slotId: slot.id, type });
+      s.scrap = before;
+      s.stats.towersBuilt = s.stats.spent = 0;
+    }
+    const watched = this.map.paths.map((p) => p.slice(2, 9).filter((q) => dist(q.x, q.y, slot.x, slot.y) <= base2.range).length);
+    for (const e of this.plan.slice(0, 5)) e.pathIdx = watched.indexOf(Math.max(...watched));
+    s.phaseTimer = GAME_CONFIG.firstPrep;
+  }
   exportSim() {
     return { rng: this.rng.state, nextId: this.nextId, spawnQueue: this.spawnQueue, plan: this.plan, waveClock: this.waveClock, aiClock: this.aiClock };
   }
@@ -4962,9 +5059,18 @@ var Game = class _Game {
     if (text) this.emit({ t: "msg", from: "ia", text });
   }
   // ------------------------------------------------------------------ boucle
+  /** Ralenti dramatique à la mort d'un boss : temps restant, en secondes réelles. */
+  slowMo = 0;
+  /** Temps écoulé depuis la sortie du dernier ennemi de la vague. */
+  sinceLast = 0;
   step(dt) {
     const s = this.state;
     if (s.phase === "over") return;
+    if (this.slowMo > 0) {
+      this.slowMo -= dt;
+      dt *= 0.28;
+    }
+    if (s.chain.left > 0 && (s.chain.left -= dt) <= 0) s.chain = { n: 0, left: 0 };
     s.tick++;
     s.time += dt;
     for (const id of Object.keys(s.abilities)) s.abilities[id] = Math.max(0, s.abilities[id] - dt);
@@ -5024,7 +5130,7 @@ var Game = class _Game {
     s.nextWave = null;
     s.toSpawn = this.spawnQueue.length;
     this.resetAllowance();
-    this.emit({ t: "wave", wave: s.wave, boss: isBossWave(s.wave) });
+    this.emit({ t: "wave", wave: s.wave, boss: hasBoss(s.wave) });
   }
   /** Tire au sort la vague à venir et l'annonce ; une fois sur trois, propose aussi un contrat. */
   planWave(wave) {
@@ -5078,7 +5184,8 @@ var Game = class _Game {
       return;
     }
     s.phase = "inter";
-    s.phaseTimer = GAME_CONFIG.interDuration;
+    const reward = s.wave > 0 && s.wave % GAME_CONFIG.rewardEvery === 0;
+    s.phaseTimer = reward ? GAME_CONFIG.rewardDuration : GAME_CONFIG.interDuration;
     s.stats.baseHpByWave.push(s.baseHp);
     if (s.contract?.accepted) {
       const won = (s.waveLeaked ?? 0) === 0;
@@ -5090,7 +5197,7 @@ var Game = class _Game {
     s.scrap += bonus;
     this.emit({ t: "income", amount: bonus, wave: s.wave });
     s.deposits = s.deposits.map((d) => Math.min(GAME_CONFIG.depositStock, d + GAME_CONFIG.depositRegenPerWave));
-    if (s.wave > 0 && s.wave % 5 === 0) {
+    if (reward) {
       const pool = Object.keys(MODULES).filter((id) => !s.modules.includes(id));
       const ids = this.rng.shuffle(pool).slice(0, 3);
       if (ids.length < 3) ids.push(...this.rng.shuffle(["butin", "renfort", "remise-a-neuf", "tactique"]).slice(0, 3 - ids.length));
@@ -5103,8 +5210,9 @@ var Game = class _Game {
   buildWave(wave) {
     const cfg = WAVE_CONFIG;
     const boss = isBossWave(wave);
+    const mini = isMiniBossWave(wave);
     const threat = this.state.threat ?? 1;
-    const total = waveBudget(wave) * (boss ? cfg.bossEscortBudget : 1) * DIFFICULTIES[this.state.difficulty ?? "difficile"].budget * Math.pow(threat, THREAT.budgetShare);
+    const total = waveBudget(wave) * (boss ? cfg.bossEscortBudget : mini ? cfg.miniEscortBudget : 1) * DIFFICULTIES[this.state.difficulty ?? "difficile"].budget * Math.pow(threat, THREAT.budgetShare);
     let pool = Object.values(ENEMIES).filter((e) => !e.boss && e.fromWave <= wave);
     if (wave >= ADAPT.fromWave) {
       const k = ADAPT.strength[this.state.difficulty ?? "difficile"];
@@ -5132,6 +5240,10 @@ var Game = class _Game {
     }));
     const eligible = queue.filter((e, i) => LEADER.types.includes(e.type) && i < Math.max(6, queue.length * 0.6));
     for (const e of this.rng.shuffle(eligible).slice(0, leaderCount(wave))) e.leader = true;
+    if (mini) {
+      queue.push({ type: cfg.miniBossId, pathIdx: this.rng.int(0, this.map.paths.length - 1), at: 4, hpMult: Math.pow(cfg.bossHpGrowth, Math.floor(wave / cfg.bossEvery)) * DIFFICULTIES[this.state.difficulty ?? "difficile"].hp * Math.pow(threat, THREAT.hpShare) });
+      queue.sort((a, b) => a.at - b.at);
+    }
     if (boss) {
       const n = wave / cfg.bossEvery;
       queue.push({
@@ -5223,6 +5335,9 @@ var Game = class _Game {
   updateEnemies(dt) {
     const s = this.state;
     const leaders = s.enemies.filter((e) => e.leader);
+    this.sinceLast = this.spawnQueue.length || s.phase !== "wave" ? 0 : this.sinceLast + dt;
+    const R = WAVE_CONFIG.rush;
+    const rush = 1 + Math.max(0, Math.min(R.max * Math.min(1, s.wave / 8), (this.sinceLast - R.after) * R.perSecond));
     const hero = s.hero;
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
@@ -5236,12 +5351,21 @@ var Game = class _Game {
       let blockedBy = null;
       if (target) e.halted += dt;
       if (!target) {
-        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed * (e.haste ?? 1) * (leaders.some((q) => q !== e && q.hp > 0 && dist(q.x, q.y, e.x, e.y) <= LEADER.radius) ? LEADER.haste : 1);
+        let speed = (e.lockedUntil ?? 0) >= s.time - 1e-8 ? 0 : def.speed * rush * (e.haste ?? 1) * (leaders.some((q) => q !== e && q.hp > 0 && dist(q.x, q.y, e.x, e.y) <= LEADER.radius) ? LEADER.haste : 1);
         if (!def.flies && this.mud.has(Math.round(e.y) * this.map.width + Math.round(e.x))) speed *= MAP_CONFIG.mudSlowFactor;
-        if (e.slowFor > 0) {
-          e.slowFor -= dt;
-          speed *= 1 - e.slowFactor;
+        if (def.charges) {
+          const due = e.hp < e.maxHp / 3 ? 2 : e.hp < e.maxHp * 2 / 3 ? 1 : 0;
+          if (due > (e.charged ?? 0)) {
+            e.charged = due;
+            e.charge = CHARGE.duration;
+            this.emit({ t: "charge", x: e.x, y: e.y });
+          }
         }
+        if (e.slowFor > 0) e.slowFor -= dt;
+        if ((e.charge ?? 0) > 0) {
+          e.charge -= dt;
+          speed *= CHARGE.speed;
+        } else if (e.slowFor > 0) speed *= 1 - e.slowFactor;
         const wall = def.flies ? null : this.barricadeAhead(e);
         if (wall && e.d + speed * dt >= wall.d - TRAP_CONFIG.blockGap) {
           e.d = Math.max(e.d, wall.d - TRAP_CONFIG.blockGap);
@@ -5435,6 +5559,14 @@ var Game = class _Game {
     const dropped = e.bounty - direct;
     if (dropped > 0) s.pickups.push({ id: this.nextId++, x: e.x, y: e.y, value: dropped, ttl: GAME_CONFIG.pickupTtl });
     this.emit({ t: "death", x: e.x, y: e.y, boss });
+    if (boss) this.slowMo = 1.3;
+    s.chain = { n: s.chain.n + 1, left: CHAIN.window };
+    s.stats.bestChain = Math.max(s.stats.bestChain ?? 0, s.chain.n);
+    const tier = CHAIN.tiers.find((q) => q.n === s.chain.n);
+    if (tier) {
+      s.scrap += tier.bonus;
+      this.emit({ t: "chain", n: tier.n, bonus: tier.bonus, x: e.x, y: e.y });
+    }
     if (e.leader) {
       this.emit({ t: "leader", x: e.x, y: e.y, radius: LEADER.radius });
       for (const o of s.enemies) {
@@ -5473,6 +5605,10 @@ var Game = class _Game {
           if (o.hp < max) o.hp = Math.min(max, o.hp + stats.auraHeal * dt);
         }
       }
+      if (t.path.length >= ULTIMATE.level && s.phase === "wave") {
+        t.ult = Math.min(ULTIMATE.every, (t.ult ?? 0) + dt);
+        if (t.ult >= ULTIMATE.every && this.ultimate(t, stats)) t.ult = 0;
+      }
       if (stats.damage <= 0) continue;
       let power = 1;
       if (t.overchargeFor > 0) {
@@ -5481,103 +5617,153 @@ var Game = class _Game {
         t.hp = Math.max(0, t.hp - towerMaxHp(t) * OVERCHARGE_SELF_DAMAGE * dt);
         if (t.hp === 0) continue;
       }
-      t.cooldown -= dt;
-      if (t.cooldown > 0 || t.ammo === 0) continue;
-      let target = null;
-      let score = -Infinity;
-      for (const e of s.enemies) {
-        if (e.hp <= 0 || !stats.hitsAir && ENEMIES[e.type].flies) continue;
-        if (!inShape(stats, t.facing, t.x, t.y, e.x, e.y)) continue;
-        const v = e.id === s.markedEnemy ? Infinity : t.targeting === "first" ? e.d - this.routeLength(e) : t.targeting === "strong" ? e.hp + e.shield : t.targeting === "weak" ? -(e.hp + e.shield) : ENEMIES[e.type].speed * 1e3 + e.d;
-        if (v > score) {
-          score = v;
-          target = e;
-        }
-      }
-      if (!target) {
-        t.cooldown = 0;
-        continue;
-      }
-      t.cooldown = stats.cooldown;
-      if (t.ammo > 0) t.ammo--;
-      const tx = target.x;
-      const ty = target.y;
-      let damage = stats.damage * power;
-      if (stats.ramp > 0) {
-        if (t.focusId === target.id) t.focus = Math.min(stats.rampMax, t.focus + 1);
-        else {
-          t.focusId = target.id;
-          t.focus = 0;
-        }
-        damage *= 1 + stats.ramp * t.focus;
-      }
-      if (stats.critChance > 0 && this.rng.chance(stats.critChance)) damage *= stats.critMult;
-      const strike = (e, amount) => {
-        if (stats.slow > 0 && (e.slowFor <= 0 || stats.slow >= e.slowFactor)) {
-          e.slowFactor = stats.slow;
-          e.slowFor = stats.slowDuration;
-        }
-        if (stats.dot > 0) {
-          e.dotDps = Math.max(e.dotFor > 0 ? e.dotDps : 0, stats.dot * power);
-          e.dotFor = stats.dotDuration;
-          e.dotSrc = t.id;
-        }
-        if (e.hp <= 0) return;
-        if (t.type === "givre") e.frozenUntil = s.time + stats.slowDuration;
-        if (t.type === "laser") e.markedUntil = s.time + 2;
-        const breach = t.type === "canon" && (e.markedUntil ?? 0) > s.time;
-        const shatter = t.type === "canon" && (e.frozenUntil ?? 0) > s.time;
-        if (breach) {
-          e.markedUntil = 0;
-          this.emit({ t: "combo", x: e.x, y: e.y, radius: 0.5, label: "Br\xE8che" });
-        }
-        this.damageEnemy(e, amount, stats.pierceShield || breach, t);
-        if (shatter) {
-          e.frozenUntil = 0;
-          this.emit({ t: "combo", x: e.x, y: e.y, radius: 1.2, label: "Fracas" });
-          for (const near of s.enemies) {
-            if (near !== e && near.hp > 0 && dist(e.x, e.y, near.x, near.y) <= 1.2)
-              this.damageEnemy(near, amount * 0.35, false, t);
-          }
-        }
-      };
-      const beamAngle = Math.atan2(ty - t.y, tx - t.x);
-      if (stats.shape === "line") t.facing = (Math.round(beamAngle / (Math.PI / 4)) % 8 + 8) % 8;
-      const cold = (target.frozenUntil ?? 0) > s.time;
-      const railBonus = cold && t.type === "baliste" && stats.shape === "line" ? 1.5 : 0;
-      const arcBonus = cold && t.type === "foudre" ? 1 : 0;
-      if (railBonus || arcBonus) this.emit({ t: "combo", x: tx, y: ty, radius: 0.6, label: railBonus ? "Surport\xE9e" : "Conduction" });
-      const victims = stats.shape === "line" ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range + railBonus, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && (stats.hitsAir || !ENEMIES[e.type].flies) && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
-      for (const e of victims) strike(e, damage);
-      let chain;
-      if (stats.chain > 0) {
-        const struck = new Set(victims.map((v) => v.id));
-        let from = target;
-        let mult = 1;
-        chain = [];
-        for (let i = 0; i < stats.chain + arcBonus; i++) {
-          let next = null;
-          let bestD = stats.chainRange;
-          for (const e of s.enemies) {
-            if (e.hp <= 0 || struck.has(e.id)) continue;
-            const d = dist(e.x, e.y, from.x, from.y);
-            if (d <= bestD) {
-              bestD = d;
-              next = e;
-            }
-          }
-          if (!next) break;
-          mult *= stats.chainFalloff;
-          struck.add(next.id);
-          strike(next, damage * mult);
-          chain.push(next.x, next.y);
-          from = next;
-        }
-      }
-      const ex = stats.shape === "line" ? t.x + Math.cos(beamAngle) * (stats.range + railBonus) : tx;
-      const ey = stats.shape === "line" ? t.y + Math.sin(beamAngle) * (stats.range + railBonus) : ty;
-      this.emit({ t: "shot", kind: t.type, fx: t.x, fy: t.y, tx: ex, ty: ey, splash: stats.splash, ...chain?.length ? { chain } : {} });
+      this.fire(t, t, stats, power, dt);
+      if (t.second) this.fire(t, t.second, effectiveTowerStats({ ...t, type: t.second.type, path: t.second.path, rangeLvl: t.second.rangeLvl }, s.towers, this.map, s.modules), power, dt);
     }
+  }
+  /** Fait tirer une arme : celle de la tour, ou celle qu'elle a absorbée. Les dégâts sont crédités à la tour. */
+  fire(t, gun, stats, power, dt) {
+    const s = this.state;
+    gun.cooldown -= dt;
+    if (gun.cooldown > 0 || gun.ammo === 0) return;
+    let target = null;
+    let score = -Infinity;
+    for (const e of s.enemies) {
+      if (e.hp <= 0 || !stats.hitsAir && ENEMIES[e.type].flies) continue;
+      if (!inShape(stats, gun.facing, t.x, t.y, e.x, e.y)) continue;
+      const v = e.id === s.markedEnemy ? Infinity : t.targeting === "first" ? e.d - this.routeLength(e) : t.targeting === "strong" ? e.hp + e.shield : t.targeting === "weak" ? -(e.hp + e.shield) : ENEMIES[e.type].speed * 1e3 + e.d;
+      if (v > score) {
+        score = v;
+        target = e;
+      }
+    }
+    if (!target) {
+      gun.cooldown = 0;
+      return;
+    }
+    gun.cooldown = stats.cooldown;
+    if (gun.ammo > 0) gun.ammo--;
+    const tx = target.x;
+    const ty = target.y;
+    let damage = stats.damage * power;
+    if (stats.ramp > 0) {
+      if (gun.focusId === target.id) gun.focus = Math.min(stats.rampMax, gun.focus + 1);
+      else {
+        gun.focusId = target.id;
+        gun.focus = 0;
+      }
+      damage *= 1 + stats.ramp * gun.focus;
+    }
+    if (stats.critChance > 0 && this.rng.chance(stats.critChance)) damage *= stats.critMult;
+    const strike = (e, amount) => {
+      if (stats.slow > 0 && (e.slowFor <= 0 || stats.slow >= e.slowFactor)) {
+        e.slowFactor = stats.slow;
+        e.slowFor = stats.slowDuration;
+      }
+      if (stats.dot > 0) {
+        e.dotDps = Math.max(e.dotFor > 0 ? e.dotDps : 0, stats.dot * power);
+        e.dotFor = stats.dotDuration;
+        e.dotSrc = t.id;
+      }
+      if (e.hp <= 0) return;
+      if (gun.type === "givre") e.frozenUntil = s.time + stats.slowDuration;
+      if (gun.type === "laser") e.markedUntil = s.time + 2;
+      const breach = gun.type === "canon" && (e.markedUntil ?? 0) > s.time;
+      const shatter = gun.type === "canon" && (e.frozenUntil ?? 0) > s.time;
+      if (breach) {
+        e.markedUntil = 0;
+        this.emit({ t: "combo", x: e.x, y: e.y, radius: 0.5, label: "Br\xE8che" });
+      }
+      this.damageEnemy(e, amount, stats.pierceShield || breach, t);
+      if (shatter) {
+        e.frozenUntil = 0;
+        this.emit({ t: "combo", x: e.x, y: e.y, radius: 1.2, label: "Fracas" });
+        for (const near of s.enemies) {
+          if (near !== e && near.hp > 0 && dist(e.x, e.y, near.x, near.y) <= 1.2)
+            this.damageEnemy(near, amount * 0.35, false, t);
+        }
+      }
+    };
+    const beamAngle = Math.atan2(ty - t.y, tx - t.x);
+    if (stats.shape === "line") gun.facing = (Math.round(beamAngle / (Math.PI / 4)) % 8 + 8) % 8;
+    const cold = (target.frozenUntil ?? 0) > s.time;
+    const railBonus = cold && gun.type === "baliste" && stats.shape === "line" ? 1.5 : 0;
+    const arcBonus = cold && gun.type === "foudre" ? 1 : 0;
+    if (railBonus || arcBonus) this.emit({ t: "combo", x: tx, y: ty, radius: 0.6, label: railBonus ? "Surport\xE9e" : "Conduction" });
+    const victims = stats.shape === "line" ? s.enemies.filter((e) => e.hp > 0 && onBeam(stats.range + railBonus, stats.beamWidth, beamAngle, t.x, t.y, e.x, e.y)) : stats.splash > 0 ? s.enemies.filter((e) => e.hp > 0 && (stats.hitsAir || !ENEMIES[e.type].flies) && dist(e.x, e.y, tx, ty) <= stats.splash) : [target];
+    for (const e of victims) strike(e, damage);
+    let chain;
+    if (stats.chain > 0) {
+      const struck = new Set(victims.map((v) => v.id));
+      let from = target;
+      let mult = 1;
+      chain = [];
+      for (let i = 0; i < stats.chain + arcBonus; i++) {
+        let next = null;
+        let bestD = stats.chainRange;
+        for (const e of s.enemies) {
+          if (e.hp <= 0 || struck.has(e.id)) continue;
+          const d = dist(e.x, e.y, from.x, from.y);
+          if (d <= bestD) {
+            bestD = d;
+            next = e;
+          }
+        }
+        if (!next) break;
+        mult *= stats.chainFalloff;
+        struck.add(next.id);
+        strike(next, damage * mult);
+        chain.push(next.x, next.y);
+        from = next;
+      }
+    }
+    const ex = stats.shape === "line" ? t.x + Math.cos(beamAngle) * (stats.range + railBonus) : tx;
+    const ey = stats.shape === "line" ? t.y + Math.sin(beamAngle) * (stats.range + railBonus) : ty;
+    this.emit({ t: "shot", kind: gun.type, fx: t.x, fy: t.y, tx: ex, ty: ey, splash: stats.splash, ...chain?.length ? { chain } : {}, ...gun === t ? {} : { second: true } });
+  }
+  /** Attaque ultime d'une tour au dernier niveau. Renvoie faux si elle ne vaut pas encore la peine d'être déclenchée. */
+  ultimate(t, stats) {
+    const s = this.state;
+    if (stats.damage <= 0) {
+      const near = s.towers.filter((o) => o !== t && o.hp > 0 && dist(o.x, o.y, t.x, t.y) <= stats.auraRadius);
+      if (!near.some((o) => o.hp < towerMaxHp(o) * 0.6)) return false;
+      for (const o of near) o.hp = Math.min(towerMaxHp(o), o.hp + towerMaxHp(o) * 0.35);
+      this.emit({ t: "ultimate", kind: t.type, x: t.x, y: t.y, radius: stats.auraRadius, angle: 0, hits: near.flatMap((o) => [o.x, o.y]) });
+      return true;
+    }
+    const radius = Math.max(ULTIMATE.minRadius, stats.range * ULTIMATE.reach);
+    const seen = s.enemies.filter((e) => e.hp > 0 && (stats.hitsAir || !ENEMIES[e.type].flies) && dist(e.x, e.y, t.x, t.y) <= radius);
+    if (seen.length < ULTIMATE.minTargets && !seen.some((e) => ENEMIES[e.type].boss)) return false;
+    let angle = 0;
+    let hits = seen;
+    const line = t.type === "baliste";
+    if (line) {
+      const through = (a) => s.enemies.filter((e) => e.hp > 0 && onBeam(40, 0.7, a, t.x, t.y, e.x, e.y));
+      for (const e of seen) {
+        const a = Math.atan2(e.y - t.y, e.x - t.x);
+        const l = through(a);
+        if (e === seen[0] || l.length > hits.length) {
+          hits = l;
+          angle = a;
+        }
+      }
+    }
+    const amount = Math.max(ULTIMATE.floor, stats.damage / stats.cooldown * (line ? ULTIMATE.lineBurst : ULTIMATE.burst));
+    this.emit({ t: "ultimate", kind: t.type, x: t.x, y: t.y, radius, angle, hits: hits.slice(0, 24).flatMap((e) => [Math.round(e.x * 100) / 100, Math.round(e.y * 100) / 100]) });
+    for (const e of [...hits]) {
+      if (t.type === "givre") {
+        e.slowFactor = 0.9;
+        e.slowFor = Math.max(e.slowFor, 2.5);
+        e.frozenUntil = s.time + 2.5;
+      }
+      if (t.type === "laser") {
+        e.dotDps = Math.max(e.dotFor > 0 ? e.dotDps : 0, amount * 0.2);
+        e.dotFor = 3;
+        e.dotSrc = t.id;
+      }
+      this.damageEnemy(e, amount, true, t);
+    }
+    return true;
   }
   removeTower(id) {
     const s = this.state;
@@ -6074,6 +6260,7 @@ var Game = class _Game {
         if (!pay(node.cost)) return poor;
         const frac = t.hp / towerMaxHp(t);
         t.path.push(node.id);
+        if (t.path.length >= ULTIMATE.level) t.ult = ULTIMATE.every;
         t.invested += node.cost;
         t.hp = towerMaxHp(t) * frac;
         t.ammo = baseTowerStats(t).ammo || -1;
@@ -6137,6 +6324,23 @@ var Game = class _Game {
         if (!t) return "Tour introuvable.";
         if (!Number.isInteger(cmd.facing) || cmd.facing < 0 || cmd.facing > 7) return "Orientation invalide.";
         t.facing = cmd.facing;
+        return null;
+      }
+      case "fuse": {
+        const t = tower(cmd.towerId);
+        const o = tower(cmd.fromId);
+        const no = fusionBlock(t, o);
+        if (no || !t || !o) return no;
+        if (!pay(FUSION.cost)) return poor;
+        const hp = t.hp + o.hp * FUSION.hpShare;
+        t.second = { type: o.type, path: [...o.path], rangeLvl: o.rangeLvl, facing: o.facing, cooldown: 0, ammo: -1, focusId: 0, focus: 0 };
+        t.maxHpFactor = Math.max(t.maxHpFactor, o.maxHpFactor);
+        t.hp = Math.min(towerMaxHp(t), hp);
+        t.invested += o.invested + FUSION.cost;
+        t.dealt += o.dealt;
+        t.kills += o.kills;
+        this.removeTower(o.id);
+        this.emit({ t: "fuse", x: t.x, y: t.y, name: fusionName(t.type, t.second.type) });
         return null;
       }
       case "targeting": {
@@ -6441,6 +6645,7 @@ var Room = class {
       heroPerks: heroHuman ? heroHuman.talents : strat?.talents,
       mission: mission?.id ?? null
     });
+    this.game.giveStarter();
     this.pausedBy = null;
     this.pending = 0;
     this.syncHeroController();

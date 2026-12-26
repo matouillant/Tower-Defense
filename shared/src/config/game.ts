@@ -1,13 +1,19 @@
 /** Règles générales, économie, héros, compétences et récompenses. */
 export const GAME_CONFIG = {
   tickRate: 20,
-  /** Rythme de base : 1 seconde réelle = 1,2 seconde de jeu (avant le choix x1,5 / x2 / x3). */
-  gameSpeed: 1.2,
+  /** Rythme de base : 1 seconde réelle = 1,5 seconde de jeu (avant le choix x1,5 / x2 / x3). */
+  gameSpeed: 1.5,
   snapshotRate: 10,
   baseHp: 15,
-  startScrap: 160,
+  startScrap: 190,
   prepDuration: 30,
-  interDuration: 20,
+  /** Première vague d'une partie : la tourelle offerte est déjà en place, on entre dans l'action tout de suite. */
+  firstPrep: 4,
+  interDuration: 14,
+  /** Entre deux vagues quand il faut choisir un bonus. */
+  rewardDuration: 24,
+  /** Un bonus à choisir toutes les X vagues. */
+  rewardEvery: 2,
 
   // --- Économie : une seule ressource pour construire, améliorer et réparer ---
   /** Part de la prime versée directement au stock ; le reste tombe au sol et doit être ramassé. */

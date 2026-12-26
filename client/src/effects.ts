@@ -36,7 +36,7 @@ export class Effects {
   private dust!: Emitter;
   private numbers: Phaser.GameObjects.BitmapText[] = [];
   private words: Phaser.GameObjects.Text[] = [];
-  private live: { txt: Label; vy: number; life: number; max: number }[] = [];
+  private live: { txt: Label; word?: boolean; vy: number; life: number; max: number }[] = [];
   private lastShake = 0;
 
   constructor(private scene: Phaser.Scene) {
@@ -93,6 +93,12 @@ export class Effects {
       this.burst(this.smoke, 10, x, y);
     }
   }
+  /** Évolution d'une tour ou fusion : gerbe de lumière, éclats et onde. */
+  evolve(x: number, y: number, color: number) {
+    this.burst(this.glints, 34, x, y, color);
+    this.burst(this.sparks, 18, x, y, 0xffffff);
+    this.burst(this.embers, 14, x, y, color);
+  }
   sparkle(x: number, y: number, color: number, count = 8) {
     this.burst(this.glints, count, x, y, color);
   }
@@ -109,24 +115,35 @@ export class Effects {
   }
 
   /** Chiffre flottant (dégâts infligés, gains). */
+  /** Agrandissement des mots selon le zoom, et largeur du monde : tenus à jour par la scène. */
+  wordScale = 1;
+  worldW = Infinity;
   number(x: number, y: number, value: string, color: string, big = false) {
     if (this.live.length > (this.quality === 'high' ? 24 : 10)) return;
     // Pas d'empilement illisible : un seul chiffre à la fois dans un même coin de carte.
     if (this.live.some((n) => Math.abs(n.txt.x - x) < 34 && Math.abs(n.txt.y - y) < 30)) return;
     // Les nombres (très fréquents) utilisent une planche de chiffres déjà prête : écrire un texte recrée une image à chaque fois.
     const digits = /^[+-]?\d+$/.test(value);
+    // Un mot doit rester lisible sur téléphone, où la carte est très réduite : il grossit d'autant, sans sortir du terrain.
+    const scale = digits ? (big ? 1.35 : 0.9) : Math.max(big ? 1.35 : 0.9, this.wordScale * (big ? 1.15 : 1));
+    if (!digits && this.live.some((n) => n.word && Math.abs(n.txt.x - x) < 95 * scale && Math.abs(n.txt.y - y) < 26 * scale)) return;
     let txt: Label;
     if (digits) {
       const b = this.numbers.pop() ?? this.scene.add.bitmapText(0, 0, 'chiffres', '', 21).setOrigin(0.5).setDepth(7000);
       b.setText(value).setTint(Phaser.Display.Color.HexStringToColor(color).color);
       txt = b;
     } else {
-      const t = this.words.pop() ?? this.scene.add.text(0, 0, '', { fontFamily: 'Exo 2, system-ui, sans-serif', fontStyle: '800', fontSize: '22px', stroke: '#0d1220', strokeThickness: 5 }).setOrigin(0.5).setDepth(7000);
+      const t = this.words.pop() ?? this.scene.add.text(0, 0, '', { fontFamily: 'Exo 2, system-ui, sans-serif', fontStyle: '800', fontSize: '22px', stroke: '#0d1220', strokeThickness: 5 }).setOrigin(0.5).setDepth(7000).setResolution(2);
       t.setText(value).setColor(color);
       txt = t;
     }
-    txt.setPosition(x + (Math.random() - 0.5) * 14, y).setAlpha(1).setVisible(true).setScale(big ? 1.35 : 0.9);
-    this.live.push({ txt, vy: -48 - Math.random() * 20, life: 0.75, max: 0.75 });
+    txt.setPosition(x + (Math.random() - 0.5) * 14, y).setAlpha(1).setVisible(true).setScale(scale);
+    if (!digits) {
+      const half = (txt.width * scale) / 2 + 4;
+      txt.setX(Math.max(half, Math.min(Math.max(half, this.worldW - half), x)));
+    }
+    const life = digits ? 0.75 : big ? 1.3 : 0.9;
+    this.live.push({ txt, word: !digits, vy: digits ? -48 - Math.random() * 20 : -30, life, max: life });
   }
 
   /** Planche de chiffres blancs cerclés de sombre, dessinée une fois ; la couleur est appliquée à l'affichage. */

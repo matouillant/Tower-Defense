@@ -23,10 +23,10 @@ function enemy(g: Game) {
 }
 
 describe('Modules du Dôme', () => {
-  it('propose trois options tous les cinq tours sans dupliquer les modules', () => {
+  it('propose trois options toutes les deux vagues sans dupliquer les modules', () => {
     const g = setup();
-    expect(finish(g, 4)).toBeNull();
-    for (let wave = 5; wave <= 40; wave += 5) {
+    expect(finish(g, 3)).toBeNull();
+    for (let wave = 2; wave <= 20; wave += 2) {
       const offer = finish(g, wave)!;
       expect(new Set(offer).size).toBe(3);
       expect(g.apply('hero', { c: 'reward', id: offer[0] })).toBeTruthy();
@@ -38,7 +38,7 @@ describe('Modules du Dôme', () => {
 
   it('reprend le tirage après sauvegarde et attribue la première carte à expiration', () => {
     const g = setup();
-    const [first] = finish(g, 5)!;
+    const [first] = finish(g, 6)!;
     const restored = Game.restore(g.map, structuredClone(g.state), g.exportSim());
     restored.state.phaseTimer = dt;
     restored.step(dt);

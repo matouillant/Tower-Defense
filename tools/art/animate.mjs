@@ -108,6 +108,7 @@ const UNITS = {
     s = swap(s, 'rx="11" ry="22" transform="rotate(-24 42 24)"', `rx="${r1(6 + 7 * k)}" ry="22" transform="rotate(${r1(-a)} 46 36)"`);
     return swap(s, 'rx="11" ry="22" transform="rotate(24 42 72)"', `rx="${r1(6 + 7 * k)}" ry="22" transform="rotate(${r1(a)} 46 60)"`);
   },
+  belier: (s, _p, i) => swap(s, /<path d="M34 24v26[^>]*\/>/, tread(i, { x0: 24, x1: 130, gap: 22, rows: [24, 142], h: 26, w: 5 })),
   frelon: (s, _p, i) => {
     const a = (90 * i * 3) / N; // trois quarts de tour par cycle : la croix à quatre pales boucle sans saut
     return swap(s, /<path d="M24 16h28M38 2v28M24 80h28M38 66v28"([^>]*)\/>/, `<path d="M24 16h28M38 2v28"$1 transform="rotate(${r1(a)} 38 16)"/><path d="M24 80h28M38 66v28"$1 transform="rotate(${r1(-a)} 38 80)"/>`);

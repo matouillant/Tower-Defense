@@ -1,4 +1,5 @@
 import { HERO_CONFIG, HERO_NODES, HeroStats } from '../config/game';
+import { FUSION } from '../config/fusion';
 import { MAP_CONFIG } from '../config/map';
 import { rank, type Perks } from '../config/meta';
 import { RANGE_UPGRADE, SYNERGIES, SYNERGY_RANGE, TOWERS, TowerStats, UpgradeNode } from '../config/towers';
@@ -104,6 +105,7 @@ export function effectiveTowerStats(tower: TowerState, towers: TowerState[], map
   if (aDamage) stats.damage *= 1 + Math.min(AURA_CAP.damage, aDamage);
   if (aRate) stats.cooldown *= 1 - Math.min(AURA_CAP.rate, aRate);
   if (aReach) stats.range += Math.min(AURA_CAP.reach, aReach);
+  if (tower.second) stats.damage *= FUSION.power;
   return stats;
 }
 
@@ -111,7 +113,16 @@ export function effectiveTowerStats(tower: TowerState, towers: TowerState[], map
 export const AURA_CAP = { damage: 0.7, rate: 0.4, reach: 1.2 };
 
 /** PV max actuels d'une tour, usure comprise. */
-export const towerMaxHp = (tower: TowerState) => baseTowerStats(tower).maxHp * tower.maxHpFactor;
+export const towerMaxHp = (tower: TowerState) => (baseTowerStats(tower).maxHp + (tower.second ? baseTowerStats(tower.second).maxHp * FUSION.hpShare : 0)) * tower.maxHpFactor;
+
+/** Pourquoi ces deux tours ne peuvent pas fusionner (null : elles le peuvent). */
+export function fusionBlock(a: TowerState | undefined, b: TowerState | undefined): string | null {
+  if (!a || !b || a.id === b.id) return 'Choisis deux tours différentes.';
+  if (a.second || b.second) return 'Une tour fusionnée ne peut pas fusionner de nouveau.';
+  if (a.hp <= 0 || b.hp <= 0) return 'Répare d’abord les deux tours.';
+  if (baseTowerStats(a).damage <= 0 || baseTowerStats(b).damage <= 0) return 'Seules deux tours qui tirent peuvent fusionner.';
+  return null;
+}
 
 /** Améliorations qu'on peut acheter maintenant : les enfants du dernier nœud choisi. */
 export function availableUpgrades(tower: Pick<TowerState, 'type' | 'path'>): UpgradeNode[] {

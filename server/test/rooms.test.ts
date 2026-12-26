@@ -44,7 +44,7 @@ describe('salons', () => {
     room.handle(p2, { m: 'cmd', cmd: { c: 'build', slotId: 0, type: 'canon' } });
     expect(s2.last('error')).toBeTruthy();
     room.handle(p1, { m: 'cmd', cmd: { c: 'build', slotId: 0, type: 'canon' } });
-    expect(room.game!.state.towers.length).toBe(1);
+    expect(room.game!.state.towers.length).toBe(2); // la tourelle offerte et la sienne
 
     room.handle(p2, { m: 'release' });
     expect(room.game!.state.heroController).toBe('ai');
@@ -112,7 +112,7 @@ describe('salons', () => {
     expect(room.game!.state.tick).toBe(tick);
     expect(room.game!.state.phaseTimer).toBe(timer);
     room.handle(p1, { m: 'cmd', cmd: { c: 'build', slotId: 0, type: 'canon' } });
-    expect(room.game!.state.towers.length).toBe(1);
+    expect(room.game!.state.towers.length).toBe(2); // la tourelle offerte et la sienne
     room.handle(p1, { m: 'pause', on: false });
     expect(room.lobby().paused).toBeNull();
     room.tick(4000, DT);
@@ -138,15 +138,15 @@ describe('salons', () => {
     const p2 = room.join(s2, 'Bob') as any;
     room.handle(p1, { m: 'start' });
     room.handle(p1, { m: 'cmd', cmd: { c: 'build', slotId: 0, type: 'canon' } });
-    expect(room.game!.state.towers.length).toBe(1);
+    expect(room.game!.state.towers.length).toBe(2); // la tourelle offerte et la sienne
 
     // Le héros ne peut pas relancer une partie en cours.
     room.handle(p2, { m: 'restart' });
     expect(s2.last('error')).toBeTruthy();
-    expect(room.game!.state.towers.length).toBe(1);
+    expect(room.game!.state.towers.length).toBe(2); // la tourelle offerte et la sienne
 
     room.handle(p1, { m: 'restart' });
-    expect(room.game!.state.towers.length).toBe(0);
+    expect(room.game!.state.towers.length).toBe(1);
     expect(room.game!.state.wave).toBe(0);
     expect(room.game!.state.heroController).toBe('human');
     expect(room.lobby().slots.map((sl) => sl.role + ':' + sl.status)).toEqual(['strategist:human', 'hero:human']);

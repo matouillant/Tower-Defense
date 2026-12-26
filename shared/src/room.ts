@@ -289,6 +289,7 @@ export class Room {
       heroPerks: heroHuman ? heroHuman.talents : strat?.talents,
       mission: mission?.id ?? null,
     });
+    this.game.giveStarter();
     this.pausedBy = null;
     this.pending = 0;
     this.syncHeroController();

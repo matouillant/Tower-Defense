@@ -103,6 +103,9 @@ html:has(#game:not([hidden])), html:has(#game:not([hidden])) body { overflow: hi
 .strip .foe.fly { color: #8be6ff; }
 .strip .foe.boss { color: #ff8f8f; }
 .deal { background: #2a2410; border: 1px solid #ffd84a; color: #ffd84a; border-radius: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; }
+.chain { margin-left: 8px; color: #ffb03c; font-weight: 800; font-size: 12px; white-space: nowrap; }
+.ult { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #ffd84a; margin: 4px 0; }
+.ult progress { flex: 1; height: 7px; accent-color: #ffd84a; }
 .deal.on { background: #ffd84a; color: #1a1200; }
 .deal.lost { background: #3a0c16; border-color: #ff6b6b; color: #ffb3b3; }
 .launch { height: 100%; min-height: 0; padding: 0 16px; display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 16px; font-weight: 800; letter-spacing: 0; text-transform: none; color: #1a1200; background: linear-gradient(#ffd45e, #ff9a1f); border: 1.5px solid #ffe9a8; border-radius: 12px; box-shadow: 0 3px 0 #8a4a08; }
@@ -136,6 +139,7 @@ body:has(#game.paused) #canvas { filter: saturate(0.45) brightness(0.8); }
   #bar { flex-wrap: wrap; gap: 6px; padding: 4px 8px calc(8px + var(--sab)); }
   #wavebox { order: -1; flex: 1 0 100%; height: 44px; }
   .strip { width: auto; flex: 1 1 0; min-width: 0; padding: 2px 8px; gap: 8px; font-size: 13px; }
+  .strip.running { gap: 1px; } .strip.running .line { line-height: 1.1; } .strip.running .line b { font-size: 15px; } .strip.running .gauge { height: 4px; flex: none; } .strip.running em { font-size: 11px; line-height: 1.2; }
   .strip .foe img { width: 24px; height: 24px; }
   .launch { padding: 0 12px; gap: 6px; font-size: 15px; }
   #skills { flex: 3 1 0; gap: 5px; } #tools { flex: 4 1 0; gap: 5px; }

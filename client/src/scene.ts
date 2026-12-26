@@ -1,8 +1,9 @@
 import Phaser from 'phaser';
-import { SKILLS, synergyLinks, ABILITIES, AbilityId, ENEMIES, EnemyTypeId, LEADER, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
+import { SKILLS, synergyLinks, ABILITIES, AbilityId, ENEMIES, EnemyTypeId, LEADER, ULTIMATE, fusionBlock, fusionName, MAP_CONFIG, TOWERS, bestFacing, GameEvent, GameMap, GameState, FUSION, TowerState, Rng, TowerTypeId, baseTowerStats, effectiveTowerStats, heroStats, towerMaxHp } from '@td/shared';
 import { ART, FRAMES, FRAME_SIZE, HEADLESS_TOWERS, SHEETS, tierKey } from './art';
 import { TERRAIN_PAD, bakeTerrain, biomeOf } from './terrain';
 import { Effects } from './effects';
+import { buzz } from './haptics';
 import { flipEvent, flipMap, flipState } from './flip';
 
 export const TILE = 48;
@@ -28,7 +29,7 @@ const INK = 0x2a2344;
 const GAIT: Partial<Record<EnemyTypeId, { by: 'step' | 'time'; rate: number }>> = {
   grunt: { by: 'step', rate: 1.5 }, bouclier: { by: 'step', rate: 1.5 }, artilleur: { by: 'step', rate: 1.6 }, sapeur: { by: 'step', rate: 1.3 },
   brute: { by: 'step', rate: 2.6 }, blinde: { by: 'step', rate: 2.4 }, golem: { by: 'step', rate: 0.9 },
-  colosse: { by: 'step', rate: 0.75 }, sentinelle: { by: 'step', rate: 0.75 },
+  belier: { by: 'step', rate: 1.4 }, colosse: { by: 'step', rate: 0.75 }, sentinelle: { by: 'step', rate: 0.75 },
   runner: { by: 'time', rate: 2.4 }, essaim: { by: 'time', rate: 3 }, reine: { by: 'time', rate: 1.6 }, soigneur: { by: 'time', rate: 0.5 },
   guepe: { by: 'time', rate: 3.4 }, frelon: { by: 'time', rate: 2.6 },
 };
@@ -48,9 +49,13 @@ interface TowerView {
   angle: number;
   aim: number;
   kick: number;
+  /** Seconde arme d'une tour fusionnée. */
+  second: Phaser.GameObjects.Image | null;
+  aim2: number;
+  angle2: number;
 }
 interface Fx {
-  kind: 'shot' | 'ring' | 'burst' | 'bolt';
+  kind: 'shot' | 'ring' | 'burst' | 'bolt' | 'beam';
   tower?: TowerTypeId;
   x1: number;
   y1: number;
@@ -107,10 +112,14 @@ export class GameScene extends Phaser.Scene {
   private camTarget: { x: number; y: number } | null = null;
   private camUntil = 0;
   private lastCam = 0;
+  /** Coup de zoom bref sur les moments forts (mort d'un boss, évolution). */
+  private punch = 0;
   private ready = false;
   private ui: Phaser.GameObjects.Graphics | null = null;
   /** Calque sous les tourelles : socles colorés et anneaux de niveau. */
   private under: Phaser.GameObjects.Graphics | null = null;
+  /** Entre les têtes de tourelles et la seconde arme d'une tour fusionnée. */
+  private mid: Phaser.GameObjects.Graphics | null = null;
   /** Ombres des volants, projetées par-dessus les tourelles. */
   private shadows: Phaser.GameObjects.Graphics | null = null;
   private fxg: Phaser.GameObjects.Graphics | null = null;
@@ -142,6 +151,26 @@ export class GameScene extends Phaser.Scene {
   private dustClock = 0;
   private bloom: Phaser.FX.Bloom | null = null;
   onTap: (tap: Tap, x: number, y: number) => void = () => {};
+  /** Glisser une tour sur une autre les fusionne. L'interface dit si le joueur en a le droit. */
+  canFuse: () => boolean = () => false;
+  onFuse: (towerId: number, fromId: number) => void = () => {};
+  /** Fusion en cours de geste : tour tenue et position du doigt, en cases. */
+  private carry: { id: number; x: number; y: number } | null = null;
+  private fuseTarget(): TowerState | null {
+    const c = this.carry;
+    if (!c || !this.cur) return null;
+    const from = this.cur.towers.find((q) => q.id === c.id);
+    let best: TowerState | null = null;
+    let bd = 0.95;
+    for (const o of this.cur.towers) {
+      const d = Math.hypot(o.x - c.x, o.y - c.y);
+      if (d < bd && !fusionBlock(o, from)) {
+        bd = d;
+        best = o;
+      }
+    }
+    return best;
+  }
   selectedTower: number | null = null;
   selectedSlot: number | null = null;
   /** Case du chemin ou piège sélectionné. */
@@ -199,6 +228,7 @@ export class GameScene extends Phaser.Scene {
     for (const v of this.towers.values()) {
       v.base.destroy();
       v.head?.destroy();
+      v.second?.destroy();
     }
     for (const m of [this.enemies, this.pickups]) {
       for (const img of m.values()) img.destroy();
@@ -283,6 +313,11 @@ export class GameScene extends Phaser.Scene {
       dragging = false;
       pinch = 0;
       tapCandidate = false;
+      this.carry = null;
+    };
+    const at = (p: { x: number; y: number }) => {
+      const w = this.cameras.main.getWorldPoint(p.x, p.y);
+      return { x: w.x / TILE - 0.5, y: w.y / TILE - 0.5 };
     };
     const twoGap = () => {
       const [a, b] = [...pts.values()];
@@ -305,6 +340,7 @@ export class GameScene extends Phaser.Scene {
       } else {
         tapCandidate = false;
         dragging = true;
+        this.carry = null;
         pinch = twoGap();
       }
     });
@@ -325,6 +361,16 @@ export class GameScene extends Phaser.Scene {
       if (!dragging && Math.hypot(p.x - q.sx, p.y - q.sy) > 10 * DPR) {
         dragging = true;
         tapCandidate = false;
+        // Le geste part d'une tour qui a une partenaire possible : on la prend au lieu de déplacer la carte.
+        if (this.cur && this.canFuse()) {
+          const o = at({ x: q.sx, y: q.sy });
+          const held = this.cur.towers.find((w) => Math.hypot(w.x - o.x, w.y - o.y) < 0.6);
+          if (held && this.cur.towers.some((w) => !fusionBlock(w, held))) this.carry = { id: held.id, ...o };
+        }
+      }
+      if (this.carry) {
+        Object.assign(this.carry, at(p));
+        return;
       }
       if (dragging && this.canPan()) {
         this.camTarget = null;
@@ -340,10 +386,14 @@ export class GameScene extends Phaser.Scene {
       const p = local(e);
       pts.delete(e.pointerId);
       if (pts.size < 2) pinch = 0;
+      const held = this.carry;
+      const mate = cancelled ? null : this.fuseTarget();
+      this.carry = null;
       if (pts.size === 0) {
         dragging = false;
         tapCandidate = false;
       }
+      if (held && mate) return this.onFuse(mate.id, held.id);
       if (!tap || !this.map || !this.cur) return;
       const w = this.cameras.main.getWorldPoint(p.x, p.y);
       const x = w.x / TILE - 0.5;
@@ -420,7 +470,7 @@ export class GameScene extends Phaser.Scene {
     };
     this.cx = clamp(this.cx, this.worldW, f.w / this.zoom / 2, c.l, c.r);
     this.cy = clamp(this.cy, this.worldH, f.h / this.zoom / 2, c.t, c.b);
-    cam.setZoom(this.zoom);
+    cam.setZoom(this.zoom * (1 + this.punch));
     cam.centerOn(this.cx + (width / 2 - f.x - f.w / 2) / this.zoom, this.cy + (height / 2 - f.y - f.h / 2) / this.zoom);
   }
   /** Position à l'écran (pixels CSS) du centre d'une case de la simulation. */
@@ -548,6 +598,9 @@ export class GameScene extends Phaser.Scene {
     this.sprite('base', m.base.x, m.base.y, 1.9).setDepth(101);
 
     this.under = this.add.graphics().setDepth(105);
+    this.mid = this.add.graphics().setDepth(131);
+    this.fuseLabel = null;
+    this.carry = null;
     this.shadows = this.add.graphics().setDepth(138);
     this.ui = this.add.graphics().setDepth(5000);
     this.fxg = this.add.graphics().setDepth(6000);
@@ -736,8 +789,12 @@ export class GameScene extends Phaser.Scene {
         for (const [id, view] of this.towers) {
           const t = state.towers.find((q) => q.id === id);
           if (t && t.x === e.fx && t.y === e.fy) {
-            view.aim = Math.atan2(e.ty - e.fy + HEAD_LIFT, e.tx - e.fx);
-            view.kick = 1;
+            const a = Math.atan2(e.ty - e.fy + HEAD_LIFT, e.tx - e.fx);
+            if (e.second) view.aim2 = a;
+            else {
+              view.aim = a;
+              view.kick = 1;
+            }
           }
         }
         const fxs = this.effects;
@@ -762,8 +819,34 @@ export class GameScene extends Phaser.Scene {
         const life = e.boss ? 0.7 : 0.4;
         this.fx.push({ kind: 'burst', x1: e.x, y1: e.y, x2: 0, y2: 0, r: e.boss ? 2 : 0.7, color: e.boss ? 0xffd84a : 0xffffff, life, max: life, seed: (e.x * 31 + e.y * 17) % 7 });
         this.effects?.death(px(e.x), px(e.y), e.boss ? 0xffd84a : 0xc4cee8, e.boss);
-        if (e.boss) this.effects?.shake(0.012, 450);
-      } else if (e.t === 'leader') {
+        if (e.boss) {
+          this.effects?.shake(0.012, 450);
+          this.punch = Math.max(this.punch, 0.14);
+          if (!this.demo) {
+            this.cameras.main.flash(260, 255, 236, 190);
+            buzz('boss');
+          }
+          ring(e.x, e.y, 3.2, 0xffd84a, 0.9);
+        }
+      } else if (e.t === 'chain') {
+        const hot = e.n >= 25 ? 0xff5d5d : e.n >= 15 ? 0xff9d3c : 0xffd84a;
+        ring(e.x, e.y, 0.8 + e.n / 30, hot, 0.5);
+        this.effects?.number(px(e.x), px(e.y) - TILE * 0.8, `Chaîne ×${e.n}`, `#${hot.toString(16)}`, true);
+        if (e.n >= 15) this.effects?.shake(0.003, 160);
+        if (!this.demo) buzz('chain');
+      } else if (e.t === 'charge') {
+        ring(e.x, e.y, 1.6, 0xff5d5d, 0.5);
+        this.effects?.number(px(e.x), px(e.y) - TILE, 'Charge !', '#ff8f8f', true);
+        this.effects?.shake(0.005, 260);
+      } else if (e.t === 'fuse') {
+        for (const [r, life] of [[1, 0.35], [1.8, 0.55], [2.6, 0.8]]) ring(e.x, e.y, r, 0xffd84a, life);
+        this.effects?.evolve(px(e.x), px(e.y), 0xffd84a);
+        this.effects?.number(px(e.x), px(e.y) - TILE * 0.9, e.name, '#ffd84a', true);
+        this.effects?.shake(0.005, 240);
+        this.punch = Math.max(this.punch, 0.06);
+        buzz('fuse');
+      } else if (e.t === 'ultimate') this.playUltimate(e, ring);
+      else if (e.t === 'leader') {
         ring(e.x, e.y, e.radius, 0xffd84a, 0.6);
         this.effects?.sparkle(px(e.x), px(e.y), 0xffd84a, 18);
         this.effects?.number(px(e.x), px(e.y) - TILE * 0.7, 'Meneur abattu', '#ffd84a', true);
@@ -793,6 +876,42 @@ export class GameScene extends Phaser.Scene {
       }
     }
     if (this.fx.length > 300) this.fx.splice(0, this.fx.length - 300);
+  }
+
+  /** Attaque ultime : chaque type de tourelle a la sienne. Les impacts s'échelonnent pour qu'on les lise. */
+  private playUltimate(e: Extract<GameEvent, { t: 'ultimate' }>, ring: (x: number, y: number, r: number, color: number, life: number) => void) {
+    const fxs = this.effects;
+    const col = SHOT_COLOR[e.kind];
+    ring(e.x, e.y, 1, 0xffffff, 0.25);
+    ring(e.x, e.y, e.radius, col, 0.7);
+    fxs?.evolve(px(e.x), px(e.y), col);
+    fxs?.number(px(e.x), px(e.y) - TILE * 0.9, ULTIMATE.names[e.kind], `#${col.toString(16).padStart(6, '0')}`, true);
+    fxs?.shake(0.004, 260);
+    const later = (ms: number, f: () => void) => this.time.delayedCall(ms, f);
+    if (e.kind === 'baliste') {
+      // Trait d'un bord à l'autre de la carte.
+      const far = 40;
+      this.fx.push({ kind: 'beam', x1: e.x, y1: e.y, x2: e.x + Math.cos(e.angle) * far, y2: e.y + Math.sin(e.angle) * far, r: 0.7, color: col, life: 0.55, max: 0.55 });
+    }
+    for (let i = 0; i + 1 < e.hits.length; i += 2) {
+      const [x, y] = [e.hits[i], e.hits[i + 1]];
+      const wait = Math.min(420, i * 22);
+      later(wait, () => {
+        if (e.kind === 'canon') {
+          fxs?.explosion(px(x), px(y), TILE * 1.3, 0xff8a3d);
+          ring(x, y, 1, 0xff8a3d, 0.35);
+        } else if (e.kind === 'givre') fxs?.frost(px(x), px(y));
+        else if (e.kind === 'foudre') {
+          this.fx.push({ kind: 'bolt', x1: x, y1: y, x2: 0, y2: 0, r: 0.7, color: 0xfff36b, life: 0.35, max: 0.35, seed: x * 13 + y });
+          fxs?.impact(px(x), px(y), 0xfff36b, 1.2);
+        } else if (e.kind === 'laser') {
+          this.fx.push({ kind: 'beam', x1: e.x, y1: e.y, x2: x, y2: y, r: 0.22, color: col, life: 0.35, max: 0.35 });
+          fxs?.explosion(px(x), px(y), TILE * 0.8, col);
+        } else if (e.kind === 'relais') fxs?.sparkle(px(x), px(y), 0x7dffc0, 14);
+        else fxs?.impact(px(x), px(y), col, 1.4);
+      });
+    }
+    if (e.kind === 'givre') for (const k of [0.5, 0.8]) later(k * 200, () => ring(e.x, e.y, e.radius * k, 0xd8f6ff, 0.5));
   }
 
   /** Barre arrondie avec contour épais. */
@@ -857,6 +976,34 @@ export class GameScene extends Phaser.Scene {
         g.lineStyle(3, 0xdab2ff, 0.82).beginPath().arc(px(portal.x), px(portal.y), TILE * 0.7, a, a + 1.3).strokePath();
       }
     }
+  }
+
+  private fuseLabel: Phaser.GameObjects.Text | null = null;
+  /** Geste de fusion : les partenaires possibles brillent, un lien suit le doigt, et le nom du résultat s'affiche. */
+  private drawCarry(g: Phaser.GameObjects.Graphics, s: GameState, t: number) {
+    const from = s.towers.find((q) => q.id === this.carry!.id);
+    if (!from) {
+      this.carry = null;
+      return;
+    }
+    const mate = this.fuseTarget();
+    const poor = s.scrap < FUSION.cost;
+    const col = poor ? 0xff5d5d : 0xffd84a;
+    for (const o of s.towers) {
+      if (fusionBlock(o, from)) continue;
+      const r = TILE * (0.72 + Math.sin(t * 7) * 0.05);
+      g.lineStyle(6, INK, 0.8).strokeCircle(px(o.x), px(o.y), r).lineStyle(3, col, o === mate ? 1 : 0.7).strokeCircle(px(o.x), px(o.y), r);
+      if (o === mate) g.fillStyle(col, 0.3).fillCircle(px(o.x), px(o.y), r);
+    }
+    const end = mate ?? this.carry!;
+    g.lineStyle(8, INK, 0.7).lineBetween(px(from.x), px(from.y), px(end.x), px(end.y)).lineStyle(4, col).lineBetween(px(from.x), px(from.y), px(end.x), px(end.y));
+    g.fillStyle(col).fillCircle(px(end.x), px(end.y), 9).fillStyle(0xffffff).fillCircle(px(end.x), px(end.y), 4);
+    this.fuseLabel ??= this.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '15px', fontStyle: 'bold', color: '#ffffff', backgroundColor: '#0d1220dd', padding: { x: 8, y: 5 }, align: 'center' }).setOrigin(0.5, 1).setDepth(7100).setResolution(DPR * 1.5);
+    const text = poor ? `Il faut ${FUSION.cost} ressources` : mate ? `${fusionName(mate.type, from.type)} · ${FUSION.cost}` : 'Glisse sur une tour qui brille';
+    if (this.fuseLabel.text !== text) this.fuseLabel.setText(text);
+    this.fuseLabel.setScale(Phaser.Math.Clamp((15 * DPR) / (15 * this.zoom), 1, 3));
+    const half = this.fuseLabel.displayWidth / 2 + 4;
+    this.fuseLabel.setVisible(true).setPosition(Phaser.Math.Clamp(px(end.x), half, Math.max(half, this.worldW - half)), Math.max(this.fuseLabel.displayHeight + 4, px(end.y) - TILE * 1.1));
   }
 
   private drawTowerSocle(tw: GameState['towers'][number], x: number, y: number, t: number, dead: boolean) {
@@ -977,6 +1124,10 @@ export class GameScene extends Phaser.Scene {
     this.prev = A === B ? null : A.state;
     const a = A === B ? 1 : Math.min(1, Math.max(0, (renderAt - A.at) / (B.at - A.at)));
     const dt = deltaMs / 1000;
+    if (this.effects) {
+      this.effects.wordScale = Math.min(3, (19 * DPR) / (22 * this.zoom));
+      this.effects.worldW = this.worldW;
+    }
     this.effects?.update(dt);
     this.watchFps(dt, deltaMs);
     this.updateAmbience(performance.now() / 1000, dt);
@@ -990,6 +1141,7 @@ export class GameScene extends Phaser.Scene {
     const t = time / 1000;
     g.clear();
     this.under?.clear();
+    this.mid?.clear();
     this.shadows?.clear();
     f.clear();
     this.drawDome(s, t);
@@ -1001,6 +1153,10 @@ export class GameScene extends Phaser.Scene {
     if (Math.abs(cv.l - cn.l) + Math.abs(cv.t - cn.t) + Math.abs(cv.r - cn.r) + Math.abs(cv.b - cn.b) > 0.5) {
       const q = Math.min(1, camDt * 14);
       this.coverNow = { l: cn.l + (cv.l - cn.l) * q, t: cn.t + (cv.t - cn.t) * q, r: cn.r + (cv.r - cn.r) * q, b: cn.b + (cv.b - cn.b) * q };
+      this.applyCamera();
+    }
+    if (this.punch > 0) {
+      this.punch = this.punch < 0.002 ? 0 : this.punch * Math.exp(-camDt * 3.2);
       this.applyCamera();
     }
     if (this.camTarget) {
@@ -1016,9 +1172,9 @@ export class GameScene extends Phaser.Scene {
     const lerp = (from: number | undefined, to: number) => (from === undefined ? to : from + (to - from) * a);
 
     // Rien n'est encore construit : les emplacements respirent, pour montrer où poser la première tourelle.
-    if (!this.demo && !s.towers.length && s.phase !== 'over' && this.selectedSlot === null) {
+    if (!this.demo && !s.stats.towersBuilt && s.wave <= 1 && s.phase !== 'over' && this.selectedSlot === null) {
       const k = (t * 0.7) % 1;
-      for (const sl of this.map.slots) g.lineStyle(3, 0xffffff, 0.75 * (1 - k)).strokeCircle(px(sl.x), px(sl.y), 18 + k * 15);
+      for (const sl of this.map.slots) if (!s.towers.some((q) => q.slotId === sl.id)) g.lineStyle(3, 0xffffff, 0.75 * (1 - k)).strokeCircle(px(sl.x), px(sl.y), 18 + k * 15);
     }
     // ---- sélection
     if (this.selectedSlot !== null) {
@@ -1065,7 +1221,7 @@ export class GameScene extends Phaser.Scene {
         const lv = 1 + tw.path.length;
         const base = this.sprite(headless ? tierKey(tw.type, lv) : `${tw.type}_base`, tw.x, tw.y, 1);
         const head = headless ? null : this.add.image(0, 0, tierKey(`${tw.type}_head`, lv)).setOrigin(0.5, 0.5);
-        view = { base, head, angle: 0, aim: 0, kick: 0 };
+        view = { base, head, angle: 0, aim: 0, kick: 0, second: null, aim2: 0, angle2: 0 };
         this.towers.set(tw.id, view);
       }
       // L'image change à chaque niveau d'amélioration (canons supplémentaires, blindage, dorures…).
@@ -1074,7 +1230,17 @@ export class GameScene extends Phaser.Scene {
       if (view.head ? view.head.texture.key !== key : view.base.texture.key !== key) {
         if (view.head) view.head.setTexture(key);
         else view.base.setTexture(key);
-        if (this.cur) this.effects?.sparkle(px(tw.x), px(tw.y), 0xffd84a, 14);
+        if (level === ULTIMATE.level + 1) {
+          // Évolution finale : on la voit de partout.
+          const c = SHOT_COLOR[tw.type];
+          for (const [r, life] of [[1.2, 0.4], [2.2, 0.6], [3.4, 0.9]]) this.fx.push({ kind: 'ring', x1: tw.x, y1: tw.y, x2: 0, y2: 0, r, color: r > 2 ? c : 0xffffff, life, max: life });
+          this.fx.push({ kind: 'burst', x1: tw.x, y1: tw.y, x2: 0, y2: 0, r: 2.6, color: 0xffd84a, life: 0.7, max: 0.7, seed: tw.id % 7 });
+          this.effects?.evolve(px(tw.x), px(tw.y), c);
+          this.effects?.number(px(tw.x), px(tw.y) - TILE * 0.9, 'Évolution finale', '#ffd84a', true);
+          this.effects?.shake(0.006, 320);
+          this.punch = Math.max(this.punch, 0.08);
+          if (!this.demo) buzz('evolve');
+        } else this.effects?.sparkle(px(tw.x), px(tw.y), 0xffd84a, 14);
       }
       const x = px(tw.x);
       const y = px(tw.y);
@@ -1099,6 +1265,34 @@ export class GameScene extends Phaser.Scene {
           .setDepth(130);
         if (dead) view.head.setTint(0x66667a);
         else view.head.clearTint();
+      }
+      if (tw.second) {
+        // Tour fusionnée : la seconde arme, plus petite, vise de son côté sur sa propre plateforme.
+        const k2 = tierKey(HEADLESS_TOWERS.has(tw.second.type) ? tw.second.type : `${tw.second.type}_head`, 1 + tw.second.path.length);
+        view.second ??= this.add.image(0, 0, k2).setOrigin(0.5, 0.5);
+        const [sx, sy] = [x + TILE * 0.3 * tier, y - TILE * 0.3 * tier];
+        const c2 = dead ? 0x66667a : SHOT_COLOR[tw.second.type];
+        this.mid!.fillStyle(INK, 0.95).fillCircle(sx, sy, TILE * 0.31).fillStyle(c2, 0.55).fillCircle(sx, sy, TILE * 0.26).lineStyle(2.5, 0xffd84a).strokeCircle(sx, sy, TILE * 0.29);
+        view.angle2 = Phaser.Math.Angle.RotateTo(view.angle2, view.aim2, dt * 14);
+        view.second.setPosition(sx, sy).setDisplaySize(0.68 * TILE, 0.68 * TILE).setRotation(HEADLESS_TOWERS.has(tw.second.type) ? 0 : view.angle2).setAlpha(alpha).setDepth(132);
+        if (dead) view.second.setTint(0x66667a);
+        else view.second.clearTint();
+        // Double anneau doré : une fusion se repère au premier coup d'œil.
+        const spin = t * 0.9;
+        for (let i = 0; i < 2; i++) g.lineStyle(3, i ? c2 : 0xffd84a, dead ? 0.3 : 0.95).beginPath().arc(x, y, TILE * 0.72, spin + i * Math.PI, spin + i * Math.PI + 2.5).strokePath();
+      } else if (view.second) {
+        view.second.destroy();
+        view.second = null;
+      }
+      if (tw.path.length >= ULTIMATE.level && !dead) {
+        // Orbes de l'évolution finale ; elles se rapprochent et brillent quand l'attaque ultime est prête.
+        const ready = Math.min(1, (tw.ult ?? 0) / ULTIMATE.every);
+        const c = SHOT_COLOR[tw.type];
+        for (let i = 0; i < 3; i++) {
+          const a = t * (1.2 + ready * 2) + (i * Math.PI * 2) / 3;
+          const [ox, oy] = [x + Math.cos(a) * TILE * 0.8, y + Math.sin(a) * TILE * 0.8];
+          g.fillStyle(c, 0.3 + ready * 0.3).fillCircle(ox, oy, 5 + ready * 3).fillStyle(0xffffff, 0.6 + ready * 0.4).fillCircle(ox, oy, 2 + ready * 1.2);
+        }
       }
       this.drawTowerSocle(tw, x, y, t, dead);
       if (tw.overchargeFor > 0) g.lineStyle(4, 0xfff36b, 0.6 + Math.sin(t * 16) * 0.4).strokeCircle(x, y, TILE * 0.62);
@@ -1125,10 +1319,13 @@ export class GameScene extends Phaser.Scene {
         g.fillStyle(0xffffff).fillRoundedRect(x - 1.8, y - 6, 3.6, 7, 1.5).fillCircle(x, y + 4.5, 1.9);
       }
     }
+    if (this.carry) this.drawCarry(g, s, t);
+    else this.fuseLabel?.setVisible(false);
     for (const [id, view] of this.towers) {
       if (seenTowers.has(id)) continue;
       view.base.destroy();
       view.head?.destroy();
+      view.second?.destroy();
       this.towers.delete(id);
     }
 
@@ -1363,7 +1560,14 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.fx) {
       e.life -= dt;
       const k = 1 - Math.max(0, e.life) / e.max; // 0 -> 1
-      if (e.kind === 'shot' && (e.tower === 'foudre' || e.tower === 'laser')) {
+      if (e.kind === 'beam') {
+        const fade = 1 - k;
+        const w = e.r * TILE * (1.2 - k * 0.6);
+        const [ax, ay, bx, by] = [px(e.x1), px(e.y1), px(e.x2), px(e.y2)];
+        f.lineStyle(w * 1.7, e.color, 0.2 * fade).lineBetween(ax, ay, bx, by);
+        f.lineStyle(w, e.color, 0.65 * fade).lineBetween(ax, ay, bx, by);
+        f.lineStyle(w * 0.35, 0xffffff, fade).lineBetween(ax, ay, bx, by);
+      } else if (e.kind === 'shot' && (e.tower === 'foudre' || e.tower === 'laser')) {
         const fade = 1 - k * 0.7;
         if (e.tower === 'laser') {
           // Rayon : un trait net de la tourelle à la cible, avec un point chaud à l'impact.

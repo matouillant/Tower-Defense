@@ -11,6 +11,7 @@ const KEY = 'td:audio';
 export type Mood = 'off' | 'calm' | 'wave' | 'boss';
 
 type Sfx =
+  | 'chain' | 'fuse' | 'ultimate' | 'charge'
   | 'canon' | 'givre' | 'baliste' | 'foudre' | 'laser'
   | 'death' | 'bossDeath' | 'explosion' | 'baseHit' | 'heroHit'
   | 'wave' | 'bossWave' | 'coins' | 'build' | 'upgrade' | 'sell' | 'error' | 'click'
@@ -213,6 +214,23 @@ export class GameAudio {
         this.tone(out, 'square', 140, 90, t, 0.08, 0.14);
         this.hiss(out, 'bandpass', 900, 500, t, 0.1, 0.3, 2);
         this.tone(out, 'triangle', 660, 660, t + 0.08, 0.12, 0.1);
+        break;
+      case 'chain':
+        [659, 880, 1175].forEach((f, i) => this.tone(out, 'triangle', f * v, f * v, t + i * 0.045, 0.14, 0.13));
+        break;
+      case 'fuse':
+        this.tone(out, 'sawtooth', 90, 520, t, 0.35, 0.12);
+        this.hiss(out, 'bandpass', 400, 3200, t, 0.35, 0.3, 2);
+        [523, 784, 1046, 1568].forEach((f, i) => this.tone(out, 'triangle', f, f, t + 0.3 + i * 0.05, 0.4, 0.12));
+        break;
+      case 'ultimate':
+        this.tone(out, 'sine', 60, 30, t, 0.8, 0.6);
+        this.tone(out, 'sawtooth', 1200, 120, t, 0.45, 0.1);
+        this.hiss(out, 'lowpass', 5000, 160, t, 0.8, 0.45);
+        break;
+      case 'charge':
+        this.tone(out, 'sawtooth', 70, 190, t, 0.5, 0.25);
+        this.hiss(out, 'lowpass', 300, 1500, t, 0.5, 0.35);
         break;
       case 'upgrade':
         [523, 659, 784, 1046].forEach((f, i) => this.tone(out, 'square', f, f, t + i * 0.055, 0.12, 0.07));

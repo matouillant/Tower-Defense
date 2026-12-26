@@ -41,7 +41,12 @@ import { CONTRACTS, earlyLaunchBonus,
   baseTowerStats,
   effectiveTowerStats,
   heroStats,
-  isBossWave,
+  FUSION,
+  ULTIMATE,
+  fusionBlock,
+  fusionName,
+  hasBoss,
+  isMiniBossWave,
   normalizeCode,
   repairCost,
   reviveCost,
@@ -63,6 +68,7 @@ import { Net, loadSession, saveSession, loadSolo, saveSolo } from './net';
 import { startDemo } from './demo';
 import { biomeOf } from './terrain';
 import { audio } from './audio';
+import { buzz, canVibrate, setVibration, vibrationOn } from './haptics';
 import { award, buyTalent, missionUnlocked, nextCost, profile, resetTalents } from './profile';
 import { saveFxQuality } from './effects';
 import { ICON, type IconId } from './icons';
@@ -98,8 +104,10 @@ const speedLabel = (v: number) => `x${String(v).replace('.', ',')}`;
 
 const cmd = (c: Command) => {
   net.send({ m: 'cmd', cmd: c });
-  if (c.c === 'build') audio.play('build');
-  else if (c.c === 'upgrade' || c.c === 'heroUpgrade') audio.play('upgrade');
+  if (c.c === 'build') {
+    audio.play('build');
+    buzz('place');
+  } else if (c.c === 'upgrade' || c.c === 'heroUpgrade') audio.play('upgrade');
   else if (c.c === 'sell') audio.play('sell');
 };
 
@@ -293,6 +301,11 @@ function showMap(next: GameMap) {
     const created = createGame($('canvas'), next);
     scene = created.scene;
     scene.onTap = onTap;
+    scene.canFuse = () => role === 'strategist' && !!state && state.phase !== 'over' && movingTower === null;
+    scene.onFuse = (towerId, fromId) => {
+      cmd({ c: 'fuse', towerId, fromId });
+      select(null);
+    };
     // Banc de test local : position à l'écran d'une case.
     if (location.hostname === 'localhost') Object.assign(window, { __td: { at: (x: number, y: number) => scene!.screenOf(x, y), map: () => map, state: () => state, panel: () => panel, solo: () => net.solo, game: () => net.localGame, up: availableUpgrades, scene } });
     new ResizeObserver(([entry]) => created.resize(entry.contentRect.width, entry.contentRect.height)).observe($('stage'));
@@ -474,7 +487,7 @@ $('lobby').addEventListener('click', (ev) => {
     }
     homeSheet = (btn.dataset.id || null) as HomeSheet;
     renderLobby();
-  } else if (act === 'vol' || act === 'fxq') {
+  } else if (act === 'vol' || act === 'fxq' || act === 'vibr') {
     applySetting(btn);
     renderLobby();
   } else if (act === 'create') {
@@ -770,6 +783,7 @@ function soundOf(e: GameEvent) {
     case 'income': audio.play('coins'); break;
     case 'ability': audio.play(e.id === 'foudre' ? 'thunder' : e.id === 'ralentir' ? 'slowField' : 'upgrade'); break;
     case 'over': audio.play('over'); break;
+    case 'chain': case 'fuse': case 'ultimate': case 'charge': audio.play(e.t); break;
   }
 }
 
@@ -786,7 +800,10 @@ function announceThreat(s: GameState) {
 let lastBaseHpSound = -1;
 /** Ambiance musicale selon la phase ; alerte quand la base encaisse. */
 function soundState(s: GameState) {
-  if (lastBaseHpSound >= 0 && s.baseHp < lastBaseHpSound) audio.play('baseHit');
+  if (lastBaseHpSound >= 0 && s.baseHp < lastBaseHpSound) {
+    audio.play('baseHit');
+    buzz('hurt');
+  }
   lastBaseHpSound = s.baseHp;
   const boss = s.phase === 'wave' && s.enemies.some((e) => ENEMIES[e.type].boss);
   audio.setMood(s.phase === 'over' ? 'off' : boss ? 'boss' : s.phase === 'wave' ? 'wave' : 'calm');
@@ -799,7 +816,10 @@ function onEvent(e: GameEvent) {
   if (e.t === 'msg' && e.from === 'jeu') toast(e.text);
   else if (e.t === 'income') toast(`Vague ${e.wave} tenue : +${e.amount} ressources`, 'info');
   else if (e.t === 'contract') toast(e.won ? `Contrat rempli : +${e.reward} ressources` : 'Contrat manqué : le Dôme a été touché.', e.won ? 'info' : 'err');
-  else if (e.t === 'wave') toast(e.boss ? `Vague ${e.wave} : un boss approche !` : `Vague ${e.wave}`);
+  else if (e.t === 'chain') toast(`Chaîne ×${e.n} : +${e.bonus} ressources`, 'info');
+  else if (e.t === 'fuse') toast(`Fusion réussie : ${e.name}`, 'info');
+  else if (e.t === 'charge') toast('Le Bélier charge !', 'err');
+  else if (e.t === 'wave') toast(e.boss ? (isMiniBossWave(e.wave) ? `Vague ${e.wave} : un Bélier approche !` : `Vague ${e.wave} : un boss approche !`) : `Vague ${e.wave}`);
 }
 
 // ---------------------------------------------------------------- interactions sur la carte
@@ -958,6 +978,8 @@ function launchNote(s: GameState): string {
 function waveStrip(s: GameState): string {
   const small = SMALL_SCREEN.matches;
   const c = s.contract;
+  // Première partie de la première vague : une seule consigne, prioritaire sur les autres messages.
+  if (!s.stats.towersBuilt && s.wave <= 1 && s.time < 25 && role === 'strategist' && !panel) return '<div class="strip say"><span>Une tourelle est prête. Touche un + pour en ajouter</span></div>';
   if (ticker && performance.now() < ticker.until) return `<div class="strip say ${ticker.cls}"><span>${esc(ticker.text)}</span></div>`;
   const aiText = s.heroController === 'ai' && role === 'strategist' ? s.ai.message : '';
   const ai = aiText ? `<em>IA · ${esc(aiText)}</em>` : '';
@@ -972,10 +994,9 @@ function waveStrip(s: GameState): string {
       return `<div class="strip boss"><div class="line"><b>☠ ${ENEMIES[boss.type].name}</b><span>${boss.shield > 0 ? `◈ ${Math.ceil(boss.shield)} · ` : ''}${Math.ceil(boss.hp)}</span></div>
         <progress value="${boss.hp}" max="${boss.maxHp}"></progress></div>`;
     }
-    return `<div class="strip running"><div class="line"><b>${n}</b>&nbsp;ennemi${n > 1 ? 's' : ''}${deal}</div><i class="gauge"><i style="width:${Math.round(100 * (1 - n / waveTotal))}%"></i></i>${ai}</div>`;
+    return `<div class="strip running"><div class="line"><b>${n}</b>&nbsp;ennemi${n > 1 ? 's' : ''}${(s.chain?.n ?? 0) >= 3 ? `<span class="chain">Chaîne ×${s.chain.n}</span>` : ''}${deal}</div><i class="gauge"><i style="width:${Math.round(100 * (1 - n / waveTotal))}%"></i></i>${ai}</div>`;
   }
   if (!s.nextWave) return '<div class="strip"></div>';
-  if (!s.towers.length && s.wave === 0 && role === 'strategist' && !panel) return '<div class="strip say"><span>Touche un + pour poser une tourelle</span></div>';
   const max = RAILS.matches ? 3 : (small ? 3 : 6) - (c ? (small ? 1 : 2) : 0);
   const icons = s.nextWave.groups.slice(0, max).map((g) => `<span class="foe ${ENEMIES[g.type].flies ? 'fly' : ''} ${ENEMIES[g.type].boss ? 'boss' : ''}"><img src="${ART[g.type].url}" alt="${ENEMIES[g.type].name}" />${g.n}</span>`).join('');
   const more = s.nextWave.groups.length - max;
@@ -991,7 +1012,7 @@ function renderWaveBox(s: GameState) {
   }
   let html = s.phase === 'over' ? '' : waveStrip(s);
   if (s.phase !== 'wave' && s.phase !== 'over') {
-    const label = `Vague ${s.wave + 1}${isBossWave(s.wave + 1) ? ' ☠' : ''}`;
+    const label = `Vague ${s.wave + 1}${hasBoss(s.wave + 1) ? ' ☠' : ''}`;
     html += role === 'strategist'
       ? `<button class="launch" data-act="ready">${ICON.play}<span>${label}</span><small class="cd">${launchNote(s)}</small></button>`
       : `<span class="launch idle"><span>${label}</span><small class="cd">${Math.ceil(s.phaseTimer)} s</small></span>`;
@@ -1022,7 +1043,7 @@ function wavePanel(s: GameState): string {
     const d = ENEMIES[g.type];
     return `<div class="foe-row ${d.boss ? 'boss' : ''}"><img src="${ART[g.type].url}" alt="" /><div><b>${d.name}</b> ×${g.n}${d.flies ? ' <span class="chip air">vole</span>' : ''}${d.armor ? ' <span class="chip down">armure</span>' : ''}${d.shield ? ' <span class="chip air">bouclier</span>' : ''}<small>${d.desc}</small></div></div>`;
   }).join('');
-  return `<div class="panel-head"><h3>Vague ${w.wave}${isBossWave(w.wave) ? ' · Boss' : ''}</h3><button data-act="close">✕</button></div>${deal}${adapt}${lead}${air}${rows}`;
+  return `<div class="panel-head"><h3>Vague ${w.wave}${isMiniBossWave(w.wave) ? ' · Bélier' : hasBoss(w.wave) ? ' · Boss' : ''}</h3><button data-act="close">✕</button></div>${deal}${adapt}${lead}${air}${rows}`;
 }
 
 function renderBar(s: GameState) {
@@ -1153,6 +1174,9 @@ function upgradeSection(s: GameState, t: TowerState, def: (typeof TOWERS)[TowerT
   return `<div class="offers">${html}</div>`;
 }
 /** Onglet ouvert dans le panneau d'une tour. */
+/** Le choix de bonus apparaît souvent : on ignore un appui destiné à la carte juste avant. */
+let rewardShownAt = 0;
+let rewardWave = -1;
 let towerTab: 'up' | 'aim' | 'manage' = 'up';
 
 const combos: Partial<Record<TowerTypeId, string>> = {
@@ -1176,7 +1200,9 @@ function towerPanel(s: GameState, t: TowerState): string {
   if (ammoMax > 0) nums.push([`${t.ammo}/${ammoMax}`, 'munitions']);
   const level = t.path.length + 1;
   const img = ART[tierKey(HEADLESS_TOWERS.has(t.type) ? t.type : `${t.type}_head`, level)].url;
-  let html = portrait(img, def.name, level, def.base.dropOff ? 1 : 4, names[names.length - 1] ?? 'Modèle de base');
+  let html = portrait(img, def.name, level, def.base.dropOff ? 1 : 4, t.second ? fusionName(t.type, t.second.type) : names[names.length - 1] ?? 'Modèle de base');
+  if (t.second) html += `<p class="hint"><b>Seconde arme :</b> ${TOWERS[t.second.type].name}, niveau ${t.second.path.length + 1}. Les deux armes frappent à +${Math.round((FUSION.power - 1) * 100)} %.</p>`;
+  if (t.path.length >= ULTIMATE.level && ULTIMATE.names[t.type]) html += `<div class="ult"><span>${ULTIMATE.names[t.type]}</span><progress value="${Math.floor(Math.min(ULTIMATE.every, t.ult ?? 0))}" max="${ULTIMATE.every}"></progress></div>`;
   const extras = [...(st.damage > 0 ? bits.slice(3) : bits), ...(st.damage > 0 && !st.hitsAir ? ['ne touche pas les volants'] : [])].join(' · ').replace(/^./, (c) => c.toUpperCase());
 
   if (role === 'hero') {
@@ -1192,7 +1218,8 @@ function towerPanel(s: GameState, t: TowerState): string {
     return html;
   }
 
-  const manage = `<div class="deals">
+  const mates = s.towers.filter((o) => !fusionBlock(t, o));
+  const manage = `${mates.length ? `<h4>Fusionner avec</h4><div class="grid">${mates.map((o) => `<button data-act="fuse" data-id="${o.id}" ${s.scrap < FUSION.cost ? 'disabled' : ''}><b>${fusionName(t.type, o.type)}</b><small>${TOWERS[o.type].name} niv. ${o.path.length + 1} · ${FUSION.cost}</small></button>`).join('')}</div><p class="hint">Ou glisse une tour sur l’autre. Celle qu’on glisse disparaît, son arme reste. C’est définitif.</p>` : ''}<div class="deals">
     <button data-act="move"><b>Déplacer</b><small>−${Math.ceil(t.invested * G.moveCostRatio)} ressources</small></button>
     ${t.path.length ? (() => {
       const back = Math.floor(t.path.reduce((sum, id) => sum + (def.nodes.find((n) => n.id === id)?.cost ?? 0), 0) * G.respecRefund) - G.respecCost;
@@ -1253,7 +1280,8 @@ function applySetting(btn: HTMLElement) {
     audio.settings[btn.dataset.kind as 'sfx' | 'music'] = Number(id);
     audio.save();
     audio.play('click');
-  } else if (scene?.effects) {
+  } else if (btn.dataset.act === 'vibr') setVibration(id === 'on');
+  else if (scene?.effects) {
     scene.effects.quality = id === 'low' ? 'low' : 'high';
     saveFxQuality(scene.effects.quality);
     scene.applyFxQuality();
@@ -1266,7 +1294,7 @@ function settingsHtml(): string {
     `<div class="setrow"><span>${label}</span><div class="chips">${LEVELS.map(([v, n]) => `<button class="mini ${Math.abs(audio.settings[key] - v) < 0.01 ? 'on' : ''}" data-act="vol" data-kind="${key}" data-id="${v}">${n}</button>`).join('')}</div></div>`;
   const q = scene?.effects?.quality ?? 'high';
   return `${row('sfx', 'Bruitages')}${row('music', 'Musique')}
-    <div class="setrow"><span>Effets visuels</span><div class="chips"><button class="mini ${q === 'high' ? 'on' : ''}" data-act="fxq" data-id="high">Élevés</button><button class="mini ${q === 'low' ? 'on' : ''}" data-act="fxq" data-id="low">Réduits</button></div></div>`;
+    <div class="setrow"><span>Effets visuels</span><div class="chips"><button class="mini ${q === 'high' ? 'on' : ''}" data-act="fxq" data-id="high">Élevés</button><button class="mini ${q === 'low' ? 'on' : ''}" data-act="fxq" data-id="low">Réduits</button></div></div>${canVibrate ? `<div class="setrow"><span>Vibrations</span><div class="chips"><button class="mini ${vibrationOn() ? 'on' : ''}" data-act="vibr" data-id="on">Oui</button><button class="mini ${vibrationOn() ? '' : 'on'}" data-act="vibr" data-id="off">Non</button></div></div>` : ''}`;
 }
 
 function menuPanel(s: GameState): string {
@@ -1489,7 +1517,7 @@ function summaryHtml(s: GameState): string {
     <div class="section">Dégâts par source</div>
     <div class="bars">${srcs.map(([k, v]) => `<div class="barrow"><span>${sourceName(k)}</span><i style="width:${Math.max(3, (v.damage / top) * 100).toFixed(0)}%"></i><b>${fmt(v.damage)}</b></div>`).join('') || '<div class="muted">Aucun dégât.</div>'}</div>
     <div class="section">Base</div>${hpCurve([maxHp, ...st.baseHpByWave], maxHp)}
-    <div class="muted small">Héros : ${fmt(st.harvested)} ressources rapportées · ${st.towersBuilt} tours construites · ${fmt(st.spent)} dépensées · ${st.leaks} ennemis passés · menace max ×${(st.maxThreat ?? 1).toFixed(2)} · ${DIFFICULTIES[s.difficulty ?? 'difficile'].name} · seed ${lobby?.seed ?? '?'}</div>`;
+    <div class="muted small">Héros : ${fmt(st.harvested)} ressources rapportées · ${st.towersBuilt} tours construites · ${fmt(st.spent)} dépensées · ${st.leaks} ennemis passés · meilleure chaîne ×${st.bestChain ?? 0} · menace max ×${(st.maxThreat ?? 1).toFixed(2)} · ${DIFFICULTIES[s.difficulty ?? 'difficile'].name} · seed ${lobby?.seed ?? '?'}</div>`;
 }
 
 function nextMissionBtn(s: GameState): string {
@@ -1513,6 +1541,10 @@ function renderModal(s: GameState) {
       <div class="stack">${nextMissionBtn(s)}<button data-act="shareSummary">Partager le bilan</button>${role ? (s.mission ? `<button data-act="restartSame">Rejouer la mission</button>` : `<button class="primary" data-act="restart">Rejouer · nouvelle carte</button><button data-act="restartSame">Rejouer · même carte</button>`) : '<p class="muted">Un joueur du salon peut relancer la partie.</p>'}
       <button data-act="home">Retour à l’accueil</button></div></div>`;
   } else if (s.rewardChoices && role === 'strategist') {
+    if (rewardWave !== s.wave) {
+      rewardWave = s.wave;
+      rewardShownAt = performance.now();
+    }
     html = `<div class="box draft"><div class="genre">Vague ${s.wave} terminée</div><h2>Choisis un bonus</h2><p>Premier choix automatique dans <small class="cd">${Math.ceil(s.phaseTimer)} s</small></p><div class="draft-options">${s.rewardChoices
       .map((id) => `<button data-act="reward" data-id="${id}"><span>${id in MODULES ? 'Module · cette partie' : id === 'tactique' ? 'Entraînement' : 'Immédiat'}</span><b>${REWARDS[id].name}</b><small>${REWARDS[id].desc}</small></button>`)
       .join('')}</div></div>`;
@@ -1566,7 +1598,7 @@ window.addEventListener('pagehide', autoPause);
 // pas bougé — commencer à faire défiler un panneau avec le doigt posé sur un bouton n'achète plus rien.
 let touchStart: { btn: HTMLButtonElement; x: number; y: number; at: number; id: number } | null = null;
 /** Achats et ventes : sur écran tactile, il faut toucher deux fois le même bouton (le premier appui l'arme). */
-const NEEDS_CONFIRM = new Set(['upgrade', 'heroUpgrade', 'sell', 'removeTrap', 'buildTrap', 'respec']);
+const NEEDS_CONFIRM = new Set(['upgrade', 'heroUpgrade', 'sell', 'removeTrap', 'buildTrap', 'respec', 'fuse']);
 let armedBuy: { key: string; at: number } | null = null;
 const buyKey = (btn: HTMLElement) => `${btn.dataset.act}|${btn.dataset.id ?? ''}|${panel ? JSON.stringify(panel) : ''}`;
 /** Juste après l'ouverture d'un panneau, on ignore les appuis dedans (le doigt qui l'a ouvert, un rebond). */
@@ -1603,6 +1635,7 @@ function gameAction(ev: PointerEvent, btn: HTMLButtonElement | null) {
   if (!btn || btn.disabled || !state) return;
   const touch = ev.pointerType !== 'mouse';
   if (touch && btn.closest('#panel') && performance.now() - panelOpenedAt < 350) return;
+  if (btn.dataset.act === 'reward' && performance.now() - rewardShownAt < 600) return;
   if (touch && NEEDS_CONFIRM.has(btn.dataset.act ?? '')) {
     const key = buyKey(btn);
     if (!armedBuy || armedBuy.key !== key || performance.now() - armedBuy.at > 4000) {
@@ -1657,6 +1690,7 @@ function gameAction(ev: PointerEvent, btn: HTMLButtonElement | null) {
     case 'posture': cmd({ c: 'aiSettings', settings: { posture: id as GameState['ai']['posture'] } }); break;
     case 'sell': cmd({ c: 'sell', towerId }); return select(null);
     case 'respec': cmd({ c: 'respec', towerId }); break;
+    case 'fuse': cmd({ c: 'fuse', towerId, fromId: Number(id) }); break;
     case 'move': movingTower = towerId; toast('Touche un emplacement libre.'); break;
     case 'task': cmd({ c: 'task', task: { kind: btn.dataset.kind as 'repair' | 'reload' | 'recycle', towerId } }); return select(null);
     case 'heroUpgrade': cmd({ c: 'heroUpgrade', nodeId: id }); break;
@@ -1668,6 +1702,7 @@ function gameAction(ev: PointerEvent, btn: HTMLButtonElement | null) {
     case 'tree': treeView = { type: id as TowerTypeId, towerId: panel?.kind === 'tower' ? panel.id : undefined }; break;
     case 'treeClose': treeView = null; break;
     case 'vol':
+    case 'vibr':
     case 'fxq': applySetting(btn); break;
     case 'buildTrap':
       if (panel?.kind === 'path') cmd({ c: 'trap', x: panel.x, y: panel.y, type: id as TrapTypeId });

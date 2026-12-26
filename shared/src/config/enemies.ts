@@ -2,6 +2,7 @@
 export type EnemyTypeId =
   | 'grunt' | 'runner' | 'essaim' | 'brute' | 'bouclier' | 'artilleur' | 'sapeur' | 'soigneur' | 'blinde' | 'golem'
   | 'guepe' | 'frelon'
+  | 'belier'
   | 'colosse' | 'reine' | 'sentinelle';
 
 export interface EnemyDef {
@@ -36,6 +37,8 @@ export interface EnemyDef {
   heals?: { radius: number; pct: number; every: number };
   /** Volant : va droit à la base sans suivre la route ; ignore barricades, mines, pieux et gel violet. */
   flies?: boolean;
+  /** Mini-boss : fonce brusquement quand il passe sous 2/3 puis 1/3 de ses PV. */
+  charges?: boolean;
   /** Description courte, affichée dans le bestiaire. */
   desc: string;
   /** PV de base perdus s'il atteint la base. */
@@ -59,6 +62,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyDef> = {
   golem: { id: 'golem', name: 'Golem', desc: 'Un mur de roche qui avance. Énormément de PV.', hp: 420, shield: 0, speed: 0.5, attack: 30, attackRange: 2.0, attackCooldown: 2, bounty: 32, cost: 14, fromWave: 12, leak: 4, size: 1.45 },
   guepe: { id: 'guepe', name: 'Guêpe', desc: 'Vole droit vers la base, sans suivre la route.', hp: 26, shield: 0, speed: 0.95, attack: 4, attackRange: 1.4, attackCooldown: 1, bounty: 6, cost: 3, fromWave: 4, leak: 1, size: 0.78, weight: 1.6, flies: true },
   frelon: { id: 'frelon', name: 'Frelon', desc: 'Bombardier volant : résistant, il tire sur les tours en passant.', hp: 150, shield: 0, speed: 0.6, attack: 15, attackRange: 2.4, attackCooldown: 1.8, bounty: 18, cost: 8, fromWave: 9, leak: 2, size: 1.15, weight: 0.8, flies: true },
+  belier: { id: 'belier', name: 'Bélier', desc: 'Mini-boss : blessé, il charge à toute allure, insensible au froid.', hp: 500, shield: 0, speed: 0.55, attack: 24, attackRange: 1.8, attackCooldown: 1.6, bounty: 80, cost: 0, fromWave: 0, leak: 5, boss: true, charges: true, size: 1.6 },
   colosse: { id: 'colosse', name: 'Colosse', desc: 'Boss : une masse de métal.', hp: 1600, shield: 0, speed: 0.45, attack: 40, attackRange: 2.4, attackCooldown: 2, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, size: 1.9 },
   reine: { id: 'reine', name: 'Reine de l’essaim', desc: 'Boss : bouclier, et fait naître des coureurs.', hp: 1100, shield: 300, speed: 0.6, attack: 15, attackRange: 2, attackCooldown: 1.5, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, spawns: 'runner', spawnEvery: 2.5, size: 1.8 },
   sentinelle: { id: 'sentinelle', name: 'Sentinelle', desc: 'Boss : armurée, canon à très longue portée, s’arrête pour tirer.', hp: 1300, shield: 0, speed: 0.4, attack: 26, attackRange: 5.2, attackCooldown: 2.4, bounty: 150, cost: 0, fromWave: 0, leak: 10, boss: true, armor: 6, halts: true, size: 1.85 },
@@ -114,6 +118,9 @@ export const BOSS_POOL: EnemyTypeId[] = ['colosse', 'reine', 'sentinelle'];
 export const WAVE_CONFIG = {
   /** Un boss toutes les X vagues. */
   bossEvery: 10,
+  /** Un mini-boss à mi-chemin entre deux boss (vagues 5, 15, 25…). */
+  miniBossId: 'belier' as EnemyTypeId,
+  miniEscortBudget: 0.7,
   /** Budget de la vague n = baseBudget * budgetGrowth^(n-1). */
   baseBudget: 36,
   budgetGrowth: 1.15,
@@ -130,8 +137,10 @@ export const WAVE_CONFIG = {
   /** Garde-fou de performance : au-delà, le budget restant est converti en PV supplémentaires. */
   maxEnemiesPerWave: 60,
   /** Durée visée d'apparition d'une vague, et intervalle minimal entre deux ennemis. */
-  spawnWindow: 22,
+  spawnWindow: 15,
   minSpawnInterval: 0.25,
+  /** Une fois toute la vague sortie, les retardataires accélèrent : pas de fin de vague qui traîne. */
+  rush: { after: 6, perSecond: 0.05, max: 0.7 },
   /** Un tireur ne s'arrête que ce temps (en secondes) : ensuite il avance en tirant, pour qu'une vague ne reste jamais bloquée. */
   haltMax: 8,
   /** Vague de boss : budget d'escorte réduit, PV du boss multipliés à chaque apparition. */
@@ -182,3 +191,8 @@ export const THREAT = {
 export const difficultyHp = (d: Difficulty, wave: number) => DIFFICULTIES[d].hp * Math.pow(DIFFICULTIES[d].hpPerWave, Math.max(0, wave - 1));
 
 export const isBossWave = (wave: number, cfg = WAVE_CONFIG) => wave > 0 && wave % cfg.bossEvery === 0;
+export const isMiniBossWave = (wave: number, cfg = WAVE_CONFIG) => wave > 0 && wave % cfg.bossEvery === cfg.bossEvery / 2;
+/** Vague avec un boss ou un mini-boss. */
+export const hasBoss = (wave: number) => isBossWave(wave) || isMiniBossWave(wave);
+/** Charge du Bélier. */
+export const CHARGE = { speed: 2.6, duration: 2.2 };
